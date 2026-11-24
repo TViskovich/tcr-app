@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
+import { type ConversationActivity, fetchConversationActivity, summarizeUnread, withGroupSchema } from '@/lib/group-chat';
 import { supabase } from '@/lib/supabase';
 
 const POLL_INTERVAL_MS = 30000;
@@ -73,10 +74,14 @@ export function useUnreadMessages(userId: string | undefined) {
 
       const convIds = (participations as any[]).map((r) => r.conversation_id as string);
 
-      const { data: conversations, error: conversationsError } = await supabase
-        .from('conversations')
-        .select('id, last_message_at')
-        .in('id', convIds);
+      // kind only where the database has it (lib/group-chat.ts
+      // withGroupSchema); otherwise every conversation is a DM.
+      const {
+        result: { data: conversations, error: conversationsError },
+      } = await withGroupSchema(
+        () => supabase.from('conversations').select('id, last_message_at, kind').in('id', convIds),
+        () => supabase.from('conversations').select('id, last_message_at').in('id', convIds),
+      );
 
       if (userIdRef.current !== requestUserId) return;
 
@@ -89,16 +94,24 @@ export function useUnreadMessages(userId: string | undefined) {
         (participations as any[]).map((r) => [r.conversation_id as string, r.last_read_at as string | null]),
       );
 
-      let count = 0;
-      let latest: string | null = null;
-      for (const conv of (conversations ?? []) as any[]) {
-        if (!conv.last_message_at) continue;
-        const lastRead = lastReadMap.get(conv.id);
-        if (!lastRead || new Date(conv.last_message_at) > new Date(lastRead)) {
-          count++;
-          if (!latest || Date.parse(conv.last_message_at) > Date.parse(latest)) latest = conv.last_message_at;
+      // DMs: the existing rule on conversations.last_message_at. Groups:
+      // only get_my_conversation_activity (messages this user can see) —
+      // a group's last_message_at never moves, and must not be used.
+      const rows = (conversations ?? []) as { id: string; last_message_at: string | null; kind?: string | null }[];
+      const directs = rows
+        .filter((c) => c.kind !== 'group')
+        .map((c) => ({ lastMessageAt: c.last_message_at, lastReadAt: lastReadMap.get(c.id) ?? null }));
+      let groups: Iterable<ConversationActivity> = [];
+      if (rows.some((c) => c.kind === 'group')) {
+        try {
+          groups = (await fetchConversationActivity())?.values() ?? [];
+        } catch (e) {
+          // Groups just don't count this round; the next poll retries.
+          console.error('[useUnreadMessages] group activity failed:', e);
         }
+        if (userIdRef.current !== requestUserId) return;
       }
+      const { count, latest } = summarizeUnread(directs, groups);
 
       setUnreadCount((prev) => (prev === count ? prev : count));
       setLatestUnreadAt(latest);

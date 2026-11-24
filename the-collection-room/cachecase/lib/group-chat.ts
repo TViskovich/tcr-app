@@ -1,12 +1,29 @@
+import { accountErrorMessage } from '@/lib/account-errors';
+import {
+  type ConversationActivity,
+  type ConversationKind,
+  type ConversationMember,
+  type ConversationMeta,
+  groupErrorCopy,
+  isMissingFunction,
+  parseActivityRows,
+  parseRosterRows,
+} from '@/lib/group-chat-core';
 import { supabase } from '@/lib/supabase';
 
+export * from '@/lib/group-chat-core';
+
 // Group conversations — the client half of supabase/migrations/
-// 20261101130000_add_group_conversations.sql. Every permission (admin-only
-// actions, the 3–32 size, who can be added, last-admin succession) is
-// enforced by those server functions; this module only calls them and turns
-// their error tokens into words. Groups are ordinary conversations
-// (conversations.kind = 'group'), so messages, attachments, unread state and
-// notifications all go through the existing DM paths.
+// 20261205120000_group_conversations.sql. Every permission (admin-only
+// actions, the 3–32 size, who can be added, admin succession, blocks,
+// suspended / pending-deletion accounts, the server switch) is enforced by
+// those server functions; this module only calls them and turns their error
+// tokens into words (lib/group-chat-core.ts). Groups are ordinary
+// conversations (conversations.kind = 'group'), so messages, attachments and
+// notifications go through the existing DM paths — but a group's ordering,
+// unread state and roster come ONLY from get_my_conversation_activity /
+// get_group_members: other members' participant rows are not readable, and
+// conversations.last_message_at does not move for groups.
 
 // ── Schema compatibility ─────────────────────────────────────────────────
 // The app can run against a database that doesn't have the group migration
@@ -67,52 +84,12 @@ export async function checkGroupMessaging(): Promise<boolean> {
   return groupSchema === true;
 }
 
-export const GROUP_MAX_MEMBERS = 32;
-export const GROUP_MIN_MEMBERS = 3;
-export const GROUP_NAME_MAX = 50;
-
-export type ConversationKind = 'direct' | 'group';
-
-export type ConversationMember = {
-  id: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  role: 'admin' | 'member';
-  joinedAt: string;
-  lastReadAt: string | null;
-};
-
-export type ConversationMeta = {
-  id: string;
-  kind: ConversationKind;
-  name: string | null;
-  // Everyone in it, the signed-in user included, longest-standing first.
-  members: ConversationMember[];
-};
-
-export function memberName(member: Pick<ConversationMember, 'displayName' | 'username'>): string {
-  return member.displayName?.trim() || member.username;
-}
-
-// A group's title: its name, else the other members' names ("Ana, Ben" or
-// "Ana, Ben +3").
-export function groupTitle(
-  name: string | null,
-  members: Pick<ConversationMember, 'id' | 'displayName' | 'username'>[],
-  currentUserId: string | null | undefined,
-): string {
-  if (name?.trim()) return name.trim();
-  const others = members.filter((m) => m.id !== currentUserId);
-  if (others.length === 0) return 'Group';
-  const shown = others.slice(0, 2).map(memberName);
-  const extra = others.length - shown.length;
-  return extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ');
-}
-
-// The conversation row plus every member with their profile — null when the
-// signed-in user can't see it (not a member, or it no longer exists; RLS
-// answers both the same way). Throws on a request failure.
+// The conversation row plus every visible member with their profile — null
+// when the signed-in user can't see it (not a member, or it no longer exists;
+// RLS answers both the same way). Throws on a request failure.
+//   * direct: both participant rows, as before (raw read markers).
+//   * group: get_group_members — hidden accounts left out, EFFECTIVE roles,
+//     read positions clamped to messages the signed-in user can see.
 // On a database without the group migration (see withGroupSchema) it loads
 // the original DM shape: every conversation is 'direct', members have no
 // role/join time.
@@ -147,13 +124,24 @@ export async function loadConversationMeta(conversationId: string, signal?: Abor
   if (participantsRes.error) throw participantsRes.error;
   const conversation = conversationRes.data as { id: string; kind?: ConversationKind | null; name?: string | null } | null;
   if (!conversation) return null;
+  // Rows from before the group migration have no kind: they are DMs.
+  const kind: ConversationKind = conversation.kind === 'group' ? 'group' : 'direct';
 
-  const participants = (participantsRes.data ?? []) as {
-    user_id: string;
-    role?: 'admin' | 'member' | null;
-    joined_at?: string | null;
-    last_read_at: string | null;
-  }[];
+  let participants: { user_id: string; role: 'admin' | 'member'; joined_at: string; last_read_at: string | null }[];
+  if (kind === 'group') {
+    // The table only shows a group member their own row.
+    const roster = await fetchGroupRoster(conversationId, signal);
+    if (roster === null) return null;
+    participants = roster.map((r) => ({ user_id: r.userId, role: r.role, joined_at: r.joinedAt, last_read_at: r.readThrough }));
+  } else {
+    participants = ((participantsRes.data ?? []) as {
+      user_id: string;
+      role?: 'admin' | 'member' | null;
+      joined_at?: string | null;
+      last_read_at: string | null;
+    }[]).map((p) => ({ user_id: p.user_id, role: p.role === 'admin' ? 'admin' : 'member', joined_at: p.joined_at ?? '', last_read_at: p.last_read_at }));
+  }
+
   const ids = participants.map((p) => p.user_id);
   let profiles: { id: string; username: string; display_name: string | null; avatar_url: string | null }[] = [];
   if (ids.length) {
@@ -167,52 +155,68 @@ export async function loadConversationMeta(conversationId: string, signal?: Abor
 
   return {
     id: conversation.id,
-    // Rows from before the group migration have no kind: they are DMs.
-    kind: conversation.kind === 'group' ? 'group' : 'direct',
+    kind,
     name: conversation.name ?? null,
-    members: participants.map((p) => {
+    members: participants.map((p): ConversationMember => {
       const profile = byId.get(p.user_id);
       return {
         id: p.user_id,
         username: profile?.username ?? 'user',
         displayName: profile?.display_name ?? null,
         avatarUrl: profile?.avatar_url ?? null,
-        role: p.role === 'admin' ? 'admin' : 'member',
-        joinedAt: p.joined_at ?? '',
+        role: p.role,
+        joinedAt: p.joined_at,
         lastReadAt: p.last_read_at,
       };
     }),
   };
 }
 
+// get_group_members for one group: null when the signed-in user is not (or
+// no longer) a member; throws on any other failure.
+export async function fetchGroupRoster(conversationId: string, signal?: AbortSignal) {
+  let q = supabase.rpc('get_group_members', { p_conversation_id: conversationId });
+  if (signal) q = q.abortSignal(signal);
+  const { data, error } = await q;
+  if (error) {
+    if (error.message?.trim() === 'not_group_member') return null;
+    throw error;
+  }
+  return parseRosterRows(data);
+}
+
+// get_my_conversation_activity: the signed-in user's own view of every
+// conversation they're in (newest VISIBLE message, unread count, own read
+// marker / hide flag). null on a database without it (no group migration),
+// so callers keep the DM-only path; throws on any other failure.
+export async function fetchConversationActivity(signal?: AbortSignal): Promise<Map<string, ConversationActivity> | null> {
+  let q = supabase.rpc('get_my_conversation_activity');
+  if (signal) q = q.abortSignal(signal);
+  const { data, error } = await q;
+  if (error) {
+    if (isMissingFunction(error)) return null;
+    throw error;
+  }
+  return parseActivityRows(data);
+}
+
+// Can the signed-in user still see this conversation at all? (RLS: a removed
+// or departed member, or a deleted group, answers false.) null when the check
+// itself failed.
+export async function canSeeConversation(conversationId: string): Promise<boolean | null> {
+  const { data, error } = await supabase.from('conversations').select('id').eq('id', conversationId).maybeSingle();
+  if (error) return null;
+  return !!data;
+}
+
 // ── Server functions ──────────────────────────────────────────────────────
 
 export type GroupResult<T = void> = { ok: true; value: T } | { ok: false; message: string };
 
-// The server's error tokens (see the migration's section 7) as user-facing
-// copy. Anything unexpected gets a generic retry message.
-const ERROR_COPY: Record<string, string> = {
-  not_authenticated: 'Please sign in again.',
-  group_invalid_name: `Group names can be up to ${GROUP_NAME_MAX} characters.`,
-  group_invalid_member_count: `Groups need ${GROUP_MIN_MEMBERS}–${GROUP_MAX_MEMBERS} people, including you.`,
-  group_duplicate_member: 'Someone you picked is already in this group.',
-  group_member_not_found: 'Someone you picked is no longer available.',
-  group_member_unavailable:
-    'Someone you picked recently left a group and can’t be added right now.',
-  group_rate_limited: 'You’ve started a lot of groups today. Please try again tomorrow.',
-  group_full: `Groups can have up to ${GROUP_MAX_MEMBERS} people.`,
-  not_group_member: 'You’re no longer in this group.',
-  not_group_admin: 'Only group admins can do that.',
-  cannot_remove_self: 'To leave the group, use Leave Group.',
-  last_group_admin: 'Make someone else an admin first.',
-  group_invalid_role: 'That isn’t a valid role.',
-};
-
+// The server's error tokens as user-facing copy (lib/group-chat-core.ts),
+// with account-state tokens worded by lib/account-errors.ts.
 export function groupErrorMessage(error: { code?: string; message?: string } | null | undefined): string {
-  // The group functions don't exist on this database yet (see withGroupSchema).
-  if (error?.code === 'PGRST202') return 'Group chats aren’t available yet.';
-  const token = error?.message?.trim() ?? '';
-  return ERROR_COPY[token] ?? 'Something went wrong. Please try again.';
+  return groupErrorCopy(error, accountErrorMessage);
 }
 
 async function callGroupFunction<T>(fn: string, args: Record<string, unknown>): Promise<GroupResult<T>> {
@@ -251,4 +255,11 @@ export function leaveGroup(conversationId: string): Promise<GroupResult> {
 // Blank clears the name (the group is then titled after its members).
 export function renameGroup(conversationId: string, name: string): Promise<GroupResult> {
   return callGroupFunction<void>('rename_group', { p_conversation_id: conversationId, p_name: name });
+}
+
+// Admin only: promote an eligible member, or step down / demote while
+// another eligible admin remains (server-enforced; last_group_admin and
+// group_member_unavailable otherwise).
+export function setGroupMemberRole(conversationId: string, userId: string, role: 'admin' | 'member'): Promise<GroupResult> {
+  return callGroupFunction<void>('set_group_member_role', { p_conversation_id: conversationId, p_user_id: userId, p_role: role });
 }

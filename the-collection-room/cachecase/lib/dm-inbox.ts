@@ -1,5 +1,15 @@
 import { messagePreviewText } from '@/lib/dm-attachments';
-import { type ConversationKind, groupTitle, withGroupSchema } from '@/lib/group-chat';
+import {
+  type ConversationActivity,
+  type ConversationKind,
+  directUnread,
+  fetchConversationActivity,
+  fetchGroupRoster,
+  groupTitle,
+  groupUnread,
+  knownConversationKinds,
+  withGroupSchema,
+} from '@/lib/group-chat';
 import { supabase } from '@/lib/supabase';
 
 // The signed-in user's visible (non-hidden) 1:1 conversations, newest first,
@@ -28,10 +38,15 @@ export type ConversationItem = {
   // Whether the latest message was sent by the signed-in user (inbox "You:"
   // prefix). False when the latest message isn't in the fetched window.
   lastMessageFromMe: boolean;
-  // Same rule as the global badge (hooks/use-unread-messages.ts):
-  // conversations.last_message_at > my last_read_at (or never read). Boolean
-  // only — no per-conversation count exists.
+  // Same rule as the global badge (hooks/use-unread-messages.ts). DM:
+  // conversations.last_message_at > my last_read_at (or never read). Group:
+  // get_my_conversation_activity's unread_count > 0 — only messages this
+  // user can see (never a blocked / hidden sender's, never from before they
+  // joined).
   unread: boolean;
+  // Group only: visible unread messages (capped at 100 — lib/group-chat-core
+  // unreadLabel). 0 for DMs, which have no per-conversation count.
+  unreadCount: number;
 };
 
 export async function loadInbox(currentUserId: string, signal: AbortSignal): Promise<ConversationItem[]> {
@@ -105,16 +120,46 @@ export async function loadInbox(currentUserId: string, signal: AbortSignal): Pro
 
   if (signal.aborted) return [];
 
+  const groupIds = (conversationsRes.data ?? []).filter((c: any) => c.kind === 'group').map((c: any) => c.id as string);
+
+  // Groups: ordering / unread from the caller's own activity view, members
+  // from each roster. A group member can't read other members' participant
+  // rows, and conversations.last_message_at does not move for groups — both
+  // would otherwise reveal messages this user may not see.
+  let groupActivity = new Map<string, ConversationActivity>();
+  const rosters = new Map<string, string[]>();
+  if (groupIds.length) {
+    const [activity, rosterList] = await Promise.all([
+      fetchConversationActivity(signal),
+      Promise.all(
+        groupIds.map((id) =>
+          fetchGroupRoster(id, signal).then(
+            (roster) => [id, roster] as const,
+            () => [id, null] as const,
+          ),
+        ),
+      ),
+    ]);
+    if (signal.aborted) return [];
+    groupActivity = activity ?? groupActivity;
+    for (const [id, roster] of rosterList) {
+      if (roster) rosters.set(id, roster.filter((r) => r.userId !== currentUserId).map((r) => r.userId));
+    }
+  }
+
   // Map: conversation_id → the other participants' user_ids (longest-standing
-  // first). A DM has exactly one; a group has every other member.
+  // first). A DM has exactly one; a group has every other visible member.
   const convOthersMap = new Map<string, string[]>();
+  const groupIdSet = new Set(groupIds);
   for (const row of (allParticipantsRes.data ?? []) as any[]) {
+    if (groupIdSet.has(row.conversation_id)) continue;
     if (row.user_id !== currentUserId) {
       const others = convOthersMap.get(row.conversation_id) ?? [];
       others.push(row.user_id);
       convOthersMap.set(row.conversation_id, others);
     }
   }
+  for (const [id, others] of rosters) convOthersMap.set(id, others);
 
   const otherUserIds = [...new Set([...convOthersMap.values()].flat())];
   const { data: profilesData } = await supabase
@@ -149,6 +194,12 @@ export async function loadInbox(currentUserId: string, signal: AbortSignal): Pro
     return (p?.display_name as string | null)?.trim() || (p?.username as string | undefined) || 'user';
   };
 
+  // Remembered so a later "no longer visible" can say it was a group
+  // (lib/group-chat-core.ts, knownConversationKinds).
+  for (const convId of convIds) {
+    knownConversationKinds.remember(currentUserId, convId, convInfoMap.get(convId)?.kind ?? 'direct');
+  }
+
   return convIds
     .map((convId): ConversationItem => {
       const info = convInfoMap.get(convId) ?? { kind: 'direct' as const, name: null };
@@ -163,6 +214,7 @@ export async function loadInbox(currentUserId: string, signal: AbortSignal): Pro
       const lastMsg = latestMsgMap.get(convId);
       const lastMessageAtServer = convLastAtMap.get(convId) ?? null;
       const lastRead = myLastReadMap.get(convId) ?? null;
+      const activity = isGroup ? groupActivity.get(convId) : undefined;
       return {
         id: convId,
         kind: info.kind,
@@ -182,9 +234,14 @@ export async function loadInbox(currentUserId: string, signal: AbortSignal): Pro
         otherAvatarUrl: counterpartDeleted ? null : (p.avatar_url ?? null),
         // Attachment-only messages have a NULL body (see lib/dm-attachments.ts).
         lastMessageBody: lastMsg ? messagePreviewText(lastMsg) : null,
-        lastMessageAt: lastMsg?.created_at ?? convLastAtMap.get(convId) ?? new Date().toISOString(),
+        // Group: the newest message this user can see (else the group's
+        // creation time, which conversations.last_message_at keeps).
+        lastMessageAt: isGroup
+          ? (activity?.lastMessageAt ?? lastMsg?.created_at ?? lastMessageAtServer ?? new Date().toISOString())
+          : (lastMsg?.created_at ?? lastMessageAtServer ?? new Date().toISOString()),
         lastMessageFromMe: !!lastMsg && lastMsg.sender_id === currentUserId,
-        unread: !!lastMessageAtServer && (!lastRead || new Date(lastMessageAtServer) > new Date(lastRead)),
+        unread: isGroup ? groupUnread(activity) : directUnread(lastMessageAtServer, lastRead),
+        unreadCount: isGroup ? (activity?.unreadCount ?? 0) : 0,
       };
     })
     .sort(
@@ -219,6 +276,7 @@ export function rememberInbox(userId: string, items: ConversationItem[]) {
 }
 
 export function clearInboxSnapshot() {
+  knownConversationKinds.clear();
   generation++;
   snapshot = null;
   prefetch = null;

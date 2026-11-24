@@ -1,4 +1,4 @@
-// Group Messaging M1 — UI test of the real app screens (web build) against
+// Group Messaging — UI test of the real app screens (web build) against
 // the LOCAL Supabase stack, with five temporary collectors in five isolated
 // browser contexts. Every step is a tap / typed text on the actual screens;
 // the app's own queries (lib/group-chat.ts, lib/dm-inbox.ts, the
@@ -24,13 +24,19 @@ import { createClient } from '@supabase/supabase-js';
 import { renderPlaceholderCard, PLACEHOLDER_HEIGHT, PLACEHOLDER_WIDTH } from '../../loadtest/synthetic-jpeg.ts';
 import { launchChrome } from './cdp.mjs';
 import { BETA_FEATURES } from '../../../lib/beta-features.ts';
+import { groupGate, withGroupGateOn } from '../group-gate.ts';
 
 // Release Readiness R2: group messaging is outside the first submission's
 // scope, so its creation controls and Group Info are not in the build. This
 // suite drives those controls; it runs again once the flag is switched on.
 // The group backend stays covered by scripts/integration/group-messaging.ts.
-if (!BETA_FEATURES.groupMessaging) {
-  console.log('SKIPPED: group messaging is outside the release scope (lib/beta-features.ts groupMessaging = false).');
+// M2.2B: it also runs against a LOCAL development web build started with
+// EXPO_PUBLIC_LOCAL_GROUP_MESSAGING=1 (lib/beta-features.ts
+// localGroupMessagingOverride — dev build + loopback Supabase only); set the
+// same variable for this script. The bundle is checked for it below.
+const LOCAL_OPT_IN = process.env.EXPO_PUBLIC_LOCAL_GROUP_MESSAGING === '1';
+if (!BETA_FEATURES.groupMessaging && !LOCAL_OPT_IN) {
+  console.log('SKIPPED: group messaging is outside the release scope (lib/beta-features.ts groupMessaging = false; set EXPO_PUBLIC_LOCAL_GROUP_MESSAGING=1 for a local run).');
   process.exit(0);
 }
 
@@ -46,6 +52,10 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(st.API_URL)) throw new Error(`Re
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(APP)) throw new Error(`Refusing: ${APP} is not local.`);
 const opts = { auth: { persistSession: false, autoRefreshToken: false } };
 const admin = createClient(st.API_URL, st.SERVICE_ROLE_KEY, opts);
+// The group server switch (20261205120000) is turned ON only around the
+// scenario, on an isolated stack only, and OFF again afterwards — also on
+// failure (../group-gate.ts).
+const gate = groupGate(st.API_URL);
 
 // The web build must be the local-only one.
 {
@@ -54,6 +64,9 @@ const admin = createClient(st.API_URL, st.SERVICE_ROLE_KEY, opts);
   const bundle = await (await fetch(new URL(src, APP))).text();
   if (!bundle.includes(`"EXPO_PUBLIC_SUPABASE_URL": { enumerable: true, value: "${st.API_URL}"`)) {
     throw new Error('Refusing: the web build is not pointed at the local Supabase URL.');
+  }
+  if (LOCAL_OPT_IN && !bundle.includes('"EXPO_PUBLIC_LOCAL_GROUP_MESSAGING": { enumerable: true, value: "1"')) {
+    throw new Error('Refusing: the web build was not started with EXPO_PUBLIC_LOCAL_GROUP_MESSAGING=1.');
   }
 }
 
@@ -270,9 +283,10 @@ async function scenario(pages) {
   await sendMessage(pa, 'Welcome to the group!');
   check('own message shows no "Read" receipt in a group', !(await bodyHas(pa, 'Read')));
   await open(pb, '/messages');
-  await expectEventually('B inbox: group row, unread, titled by the other members', pb, async () => {
+  // M2.2B: groups show a visible-message unread COUNT (get_my_conversation_activity).
+  await expectEventually('B inbox: group row, 1 unread, titled by the other members', pb, async () => {
     const rows = await labelsStarting(pb, 'Group: ');
-    const re = new RegExp(`^Group: ${either(A.name, C.name)}, unread\\. ${A.name}: Welcome to the group!$`);
+    const re = new RegExp(`^Group: ${either(A.name, C.name)}, 1 unread\\. ${A.name}: Welcome to the group!$`);
     return rows.some((l) => re.test(l)) || JSON.stringify(rows);
   });
   check('B inbox still lists the DM separately', (await labelsStarting(pb, `${A.name}`)).length >= 1);
@@ -282,7 +296,8 @@ async function scenario(pages) {
   check('B sees A’s name above A’s message', await pb.exists('text', A.name));
   await sendMessage(pb, 'Thanks — show us your grails');
   await open(pc, '/messages');
-  await expectEventually('C inbox: group unread before opening', pc, async () => (await labelsStarting(pc, 'Group: ')).some((l) => l.includes(', unread.')) || JSON.stringify(await labelsStarting(pc, 'Group: ')));
+  await expectEventually('C inbox: 2 unread before opening (A and B)', pc, async () => (await labelsStarting(pc, 'Group: ')).some((l) => l.includes(', 2 unread.')) || JSON.stringify(await labelsStarting(pc, 'Group: ')));
+  check('C inbox: the count shows on the row', await pc.exists('text', '2'));
   await pc.tap('labelStarts', 'Group: ');
   await pc.waitForEl('text', 'Thanks — show us your grails');
   const order = await pc.eval(`(() => { const t = document.body.innerText; return [t.indexOf('Welcome to the group!'), t.indexOf('Thanks — show us your grails')]; })()`);
@@ -293,8 +308,11 @@ async function scenario(pages) {
   await open(pc, '/messages');
   await expectEventually('C inbox: no longer unread after reading', pc, async () => {
     const rows = await labelsStarting(pc, 'Group: ');
-    return (rows.length === 1 && !rows[0].includes(', unread.')) || JSON.stringify(rows);
+    return (rows.length === 1 && !/unread\./.test(rows[0])) || JSON.stringify(rows);
   });
+  // M2.2B: group read receipts from get_group_members' clamped read positions.
+  await open(pa, groupPath);
+  await expectEventually('A: own message shows "Read by everyone" once B and C have read', pa, () => bodyHas(pa, 'Read by everyone'), 25000);
 
   step('4. Group Info (admin vs member)');
   await pa.tap('label', await findLabel(pa, new RegExp(`^${either(B.name, C.name)}, 3 members$`)));
@@ -308,6 +326,21 @@ async function scenario(pages) {
   await pb.waitForEl('text', 'Group Info');
   check('B (member): no Rename / Add Members / Remove', !(await pb.exists('label', 'Rename group')) && !(await pb.exists('text', 'Add Members')) && !(await pb.exists('labelStarts', 'Remove ')));
   check('B: sees Leave Group', await pb.exists('text', 'Leave Group'));
+
+  step('4b. Roles (admin only) and membership status');
+  check('A: "You’re an admin"', await bodyHas(pa, 'You’re an admin'));
+  check('B: "You’re a member"', await bodyHas(pb, 'You’re a member'));
+  check('B (member): no role controls', !(await pb.exists('labelStarts', 'Make ')) && !(await bodyHas(pb, 'Step Down as Admin')));
+  check('A: no Step Down while A is the only admin', !(await bodyHas(pa, 'Step Down as Admin')));
+  await queueAlert(pa, 'Make Admin');
+  await pa.tap('label', `Make ${B.name} an admin`);
+  await expectEventually('A: B is now listed as admin', pa, () => pa.exists('label', `${B.name}, admin`), 15000);
+  await open(pb, `/group-info/${groupId}`);
+  await expectEventually('B (now admin): admin controls and Step Down', pb, async () => (await pb.exists('text', 'Add Members')) && (await bodyHas(pb, 'Step Down as Admin')), 15000);
+  await pb.screenshot(`${OUT}/04b-roles-B-admin.png`);
+  await queueAlert(pb, 'Step Down');
+  await pb.tap('text', 'Step Down as Admin');
+  await expectEventually('B steps down: member view again', pb, async () => !(await pb.exists('text', 'Add Members')) && (await bodyHas(pb, 'You’re a member')), 15000);
 
   step('5. Rename');
   await pa.tap('label', 'Rename group');
@@ -330,8 +363,10 @@ async function scenario(pages) {
   await open(pd, '/messages');
   await expectEventually('D inbox: group appears', pd, async () => (await labelsStarting(pd, 'Group: Grail Hunters')).length === 1 || JSON.stringify(await labelsStarting(pd, 'Group')));
   await pd.tap('labelStarts', 'Group: Grail Hunters');
-  await pd.waitForEl('text', 'Welcome to the group!');
-  check('D (new member) sees earlier history', await bodyHas(pd, 'Thanks — show us your grails'));
+  await pd.waitForEl('placeholder', 'Message...');
+  // M2.1.1: members see messages from when they joined on.
+  check('D (new member) does NOT see history from before joining',
+    !(await bodyHas(pd, 'Welcome to the group!')) && !(await bodyHas(pd, 'Thanks — show us your grails')));
   await sendMessage(pd, 'Hi all, Dee here');
   await open(pe, groupPath);
   await expectEventually('E sees D’s message with D’s name', pe, async () => (await bodyHas(pe, 'Hi all, Dee here')) && (await pe.exists('text', D.name)));
@@ -404,13 +439,45 @@ async function scenario(pages) {
   const removeAlert = (await alerts(pa)).at(-1);
   check('confirmation: "Remove UI Dee?" with Cancel / Remove', removeAlert?.title === `Remove ${D.name}?` && removeAlert.buttons.join() === 'Cancel,Remove', removeAlert);
   await expectEventually('A: Group Info now 4 members, D gone', pa, async () => (await bodyHas(pa, '4 members')) && !(await pa.exists('label', `Remove ${D.name}`)));
-  await expectEventually('D’s open thread switches to "This conversation isn’t available"', pd, () => pd.exists('text', 'This conversation isn’t available'), 20000);
+  await expectEventually('D’s open thread switches to "You’re no longer in this group"', pd, () => pd.exists('text', 'You’re no longer in this group'), 20000);
+  check('…with a way back to Messages', await pd.exists('text', 'Back to Messages'));
   await pd.screenshot(`${OUT}/08-removed-D.png`);
   await open(pd, '/messages');
   await sleep(2500);
   check('D inbox: group gone', (await labelsStarting(pd, 'Group:')).length === 0, await labelsStarting(pd, 'Group:'));
   await open(pd, `/group-info/${groupId}`);
   await expectEventually('D: Group Info deep link → "This group isn’t available"', pd, () => pd.exists('text', 'This group isn’t available'));
+
+  step('8b. Re-add D (previously removed), then remove again while D’s inbox is stale');
+  await open(pa, `/group-info/${groupId}`);
+  await pa.tap('text', 'Add Members');
+  await pa.waitForEl('placeholder', 'Search people');
+  await searchAndPick(pa, D.username, D.name);
+  await pa.tap('text', 'Add');
+  await expectEventually('A: removed member D can be re-added (5 members)', pa, async () => (await bodyHas(pa, '5 members')) && !(await pa.exists('text', '1 selected')));
+  // Fresh page load: the inbox (not the thread) is the only place D sees the group.
+  await open(pd, '/messages');
+  await expectEventually('D inbox: group is back', pd, async () => (await labelsStarting(pd, 'Group: Grail Hunters')).length === 1);
+  await queueAlert(pa, 'Remove');
+  await pa.tap('label', `Remove ${D.name}`);
+  await expectEventually('A: D removed again (4 members)', pa, async () => (await bodyHas(pa, '4 members')) && !(await pa.exists('label', `Remove ${D.name}`)));
+  // D's inbox hasn't refreshed (no focus change): tapping the stale row is a
+  // FIRST load of the thread that finds nothing. The session already saw this
+  // conversation as a group (inbox row), so the wording says group — without
+  // any new server lookup.
+  check('D: stale group row still on screen', (await labelsStarting(pd, 'Group: Grail Hunters')).length === 1);
+  await pd.tap('labelStarts', 'Group: Grail Hunters');
+  await expectEventually('D: first load after removal says "You’re no longer in this group"', pd, () => pd.exists('text', 'You’re no longer in this group'));
+  check('…with Back to Messages, and no group content', (await pd.exists('text', 'Back to Messages')) && !(await bodyHas(pd, 'Hi all, Dee here')));
+  await pd.screenshot(`${OUT}/08b-stale-row-D.png`);
+  await pd.tap('text', 'Back to Messages');
+  await expectEventually('D: Back to Messages returns to an inbox without the group', pd, async () => {
+    // Only what's on screen: the inbox D tapped from stays mounted (hidden)
+    // under the stack and refreshes when it regains focus.
+    const visibleGroups = await pd.eval(`[...document.querySelectorAll('[aria-label^="Group:"]')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && !e.closest('[aria-hidden="true"]'); }).map((e) => e.getAttribute('aria-label'))`);
+    const state = { search: await pd.exists('placeholder', 'Search messages'), stillLost: await pd.exists('text', 'Back to Messages'), groups: visibleGroups };
+    return (state.search && !state.stillLost && state.groups.length === 0) || JSON.stringify(state);
+  });
 
   step('9. C leaves (Group Info → Leave Group)');
   await open(pc, groupPath);
@@ -426,7 +493,10 @@ async function scenario(pages) {
   await sleep(2500);
   check('C inbox: group gone', (await labelsStarting(pc, 'Group:')).length === 0, await labelsStarting(pc, 'Group:'));
   await open(pc, groupPath);
-  await expectEventually('C: deep link to the thread shows "This conversation isn’t available"', pc, () => pc.exists('text', 'This conversation isn’t available'));
+  // A fresh page load (cold start / pasted link): the client has no prior
+  // knowledge of this conversation, so the wording stays neutral.
+  await expectEventually('C: cold deep link to the thread shows the neutral "This conversation isn’t available"', pc, () => pc.exists('text', 'This conversation isn’t available'));
+  check('…not the group wording (nothing known about it this session)', !(await pc.exists('text', 'You’re no longer in this group')));
   check('C: no group messages visible', !(await bodyHas(pc, 'Welcome to the group!')));
   await pc.screenshot(`${OUT}/09-left-C.png`);
   const cPhoto = await outsiderPhoto.storage.from('dm-attachments').createSignedUrl(path, 60);
@@ -437,7 +507,7 @@ async function scenario(pages) {
   await pa.tap('text', 'Add Members');
   await searchAndPick(pa, C.username, C.name);
   await pa.tap('text', 'Add');
-  await expectEventually('sheet shows the server’s refusal copy', pa, () => bodyHas(pa, 'Someone you picked recently left a group and can’t be added right now.'));
+  await expectEventually('sheet shows the server’s refusal copy', pa, () => bodyHas(pa, 'Someone you picked can’t be added to this group.'));
   await pa.screenshot(`${OUT}/10-readd-error.png`);
   await pa.tap('text', 'Cancel');
   check('still 3 members', await bodyHas(pa, '3 members'));
@@ -457,7 +527,12 @@ async function scenario(pages) {
   await pb.screenshot(`${OUT}/11-succession-B.png`);
   await open(pe, groupPath);
   await expectEventually('E header: Grail Hunters · 2 members', pe, () => pe.exists('label', 'Grail Hunters, 2 members'));
-  check('E still sees former members’ messages with their names', (await bodyHas(pe, 'Welcome to the group!')) && (await pe.exists('text', A.name)));
+  // E joined after "Welcome to the group!", so that one is not visible; D's
+  // message (sent after E joined; D was removed since) still names D.
+  // The former member's name arrives with a profile lookup that starts after
+  // the messages load, so wait for it rather than sampling once.
+  await expectEventually('E still sees former members’ messages with their names', pe, async () => (await bodyHas(pe, 'Hi all, Dee here')) && (await pe.exists('text', D.name)));
+  check('E does not see messages from before joining', !(await bodyHas(pe, 'Welcome to the group!')));
 
   step('12. DM still works independently after all of it');
   await open(pa, '/messages');
@@ -485,7 +560,7 @@ const pages = {};
 let fatal = null;
 try {
   for (const [key] of PEOPLE) pages[key] = await browser.newPage(key);
-  await scenario(pages);
+  await withGroupGateOn(gate, () => scenario(pages));
 } catch (e) {
   fatal = e;
   console.error(`\nAborted in "${current}": ${e.message}`);

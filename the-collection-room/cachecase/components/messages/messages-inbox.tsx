@@ -26,6 +26,7 @@ import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import { useAuth } from '@/lib/auth';
+import { unreadLabel } from '@/lib/group-chat';
 import {
   type ConversationItem,
   joinInboxPrefetch,
@@ -225,6 +226,7 @@ export function MessagesInbox({
             c.lastMessageBody === prev[i].lastMessageBody &&
             c.lastMessageFromMe === prev[i].lastMessageFromMe &&
             c.unread === prev[i].unread &&
+            c.unreadCount === prev[i].unreadCount &&
             c.groupTitle === prev[i].groupTitle,
         );
       if (unchanged) return;
@@ -665,6 +667,14 @@ function ConversationRow({
   const swipeableRef = useRef<Swipeable>(null);
   const isGroup = item.kind === 'group';
   const displayName = isGroup ? (item.groupTitle ?? 'Group') : item.otherDisplayName || item.otherUsername;
+  // Groups show how many visible messages are unread (server-counted, capped
+  // — get_my_conversation_activity); DMs keep their NEW tag.
+  const unreadTagText = isGroup && item.unreadCount > 0 ? unreadLabel(item.unreadCount) : 'NEW';
+  const unreadA11y = !item.unread
+    ? ''
+    : isGroup && item.unreadCount > 0
+      ? `, ${unreadLabel(item.unreadCount)} unread`
+      : ', unread';
 
   function handleDeleteTap() {
     // Close the swipe before the confirmation Alert appears, rather than
@@ -694,7 +704,7 @@ function ConversationRow({
         onPress={onPress}
         style={({ pressed }) => [styles.card, item.unread && styles.cardUnread, pressed && styles.cardPressed]}
         accessibilityRole="button"
-        accessibilityLabel={`${isGroup ? 'Group: ' : ''}${displayName}${item.unread ? ', unread' : ''}. ${previewText(item)}`}>
+        accessibilityLabel={`${isGroup ? 'Group: ' : ''}${displayName}${unreadA11y}. ${previewText(item)}`}>
         <View style={styles.row}>
           {isGroup ? (
             <GroupAvatar names={item.groupMemberNames} size={40} />
@@ -711,7 +721,7 @@ function ConversationRow({
               </Text>
               {item.unread ? (
                 <View style={styles.unreadTag}>
-                  <Text style={styles.unreadTagText}>NEW</Text>
+                  <Text style={styles.unreadTagText}>{unreadTagText}</Text>
                 </View>
               ) : null}
               <Text style={[styles.rowTime, item.unread && styles.rowTimeUnread]}>

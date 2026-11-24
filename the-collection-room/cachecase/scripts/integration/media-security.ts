@@ -19,6 +19,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+import { dbContainerFor } from './local-stack.ts';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import { removeQuarantineFixtures } from './quarantine-fixture-cleanup.ts';
@@ -26,6 +27,7 @@ import { removeQuarantineFixtures } from './quarantine-fixture-cleanup.ts';
 const raw = execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 const st = JSON.parse(raw.slice(raw.indexOf('{'))) as Record<string, string>;
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(st.API_URL)) throw new Error(`Refusing: ${st.API_URL} is not local.`);
+const DB_CONTAINER = dbContainerFor(st.API_URL); // same stack as st.API_URL (local-stack.ts)
 const opts = { auth: { persistSession: false, autoRefreshToken: false } };
 const service = createClient(st.API_URL, st.SERVICE_ROLE_KEY, opts);
 const anon = createClient(st.API_URL, st.ANON_KEY, opts);
@@ -36,7 +38,7 @@ const backfillSecret = readFileSync(process.env.BACKFILL_SECRET_FILE ?? '', 'utf
 const functionsLog = process.env.FUNCTIONS_LOG ?? '';
 const PERF = process.env.PERF !== '0';
 const psql = (sql: string) =>
-  execFileSync('docker', ['exec', 'supabase_db_cachecase', 'psql', '-U', 'postgres', '-X', '-v', 'ON_ERROR_STOP=1', '-Atc', sql], { encoding: 'utf8' }).trim();
+  execFileSync('docker', ['exec', DB_CONTAINER, 'psql', '-U', 'postgres', '-X', '-v', 'ON_ERROR_STOP=1', '-Atc', sql], { encoding: 'utf8' }).trim();
 const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 

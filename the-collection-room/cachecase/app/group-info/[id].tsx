@@ -29,18 +29,23 @@ import {
   GROUP_MAX_MEMBERS,
   GROUP_NAME_MAX,
   groupTitle,
+  knownConversationKinds,
   leaveGroup,
   loadConversationMeta,
   memberName,
   removeGroupMember,
   renameGroup,
+  setGroupMemberRole,
 } from '@/lib/group-chat';
 import { navigateToProfile } from '@/lib/profile-navigation';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
 // Group Info — opened from a group conversation's header. Shows the group
-// and its members; admins can rename, add and remove people; everyone can
-// leave. Every action is a server function (lib/group-chat.ts) that checks
+// and its members (get_group_members: suspended / pending-deletion accounts
+// are left out, roles are EFFECTIVE roles, so an automatic successor shows as
+// admin); admins can rename, add and remove people, make others admin or
+// remove their admin role, and step down while another admin remains;
+// everyone can leave. Every action is a server function (lib/group-chat.ts) that checks
 // the caller's role itself — the admin-only controls here are only what the
 // server would allow anyway, never the safeguard.
 export default function GroupInfoScreen() {
@@ -67,12 +72,14 @@ export default function GroupInfoScreen() {
         if (signal?.aborted) return;
         setMeta(next && next.kind === 'group' ? next : null);
         setLoadFailed(false);
+        // For the conversation screen's "no longer in this group" wording.
+        if (next && currentUserId) knownConversationKinds.remember(currentUserId, conversationId, next.kind);
       } catch {
         if (signal?.aborted) return;
         setLoadFailed(true);
       }
     },
-    [conversationId],
+    [conversationId, currentUserId],
   );
 
   // Fresh on every visit (and on returning from a member's profile).
@@ -89,6 +96,7 @@ export default function GroupInfoScreen() {
   const others = useMemo(() => (meta?.members ?? []).filter((m) => m.id !== currentUserId), [meta, currentUserId]);
   const memberIds = useMemo(() => new Set((meta?.members ?? []).map((m) => m.id)), [meta]);
   const title = meta ? groupTitle(meta.name, meta.members, currentUserId) : 'Group';
+  const otherAdmins = useMemo(() => others.filter((m) => m.role === 'admin'), [others]);
 
   // Runs one server action at a time; reloads afterwards; shows the
   // server's reason when it refuses.
@@ -133,11 +141,39 @@ export default function GroupInfoScreen() {
     );
   }
 
+  // Roles: the server decides (admin-only; never a suspended / pending-
+  // deletion account; never leaves the group without an eligible admin) —
+  // these confirmations only explain what will happen.
+  function confirmRole(member: ConversationMember, role: 'admin' | 'member') {
+    if (!conversationId) return;
+    const name = memberName(member);
+    const [alertTitle, body, action] =
+      role === 'admin'
+        ? [`Make ${name} an admin?`, 'Admins can rename the group, add and remove members, and manage admins.', 'Make Admin']
+        : [`Remove ${name} as admin?`, `${name} will stay in the group as a member.`, 'Remove Admin'];
+    Alert.alert(alertTitle, body, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: action, onPress: () => void run(() => setGroupMemberRole(conversationId, member.id, role), 'Couldn’t change their role') },
+    ]);
+  }
+
+  function confirmStepDown() {
+    if (!conversationId || !currentUserId) return;
+    Alert.alert('Step down as admin?', 'You’ll stay in the group as a member.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Step Down',
+        style: 'destructive',
+        onPress: () => void run(() => setGroupMemberRole(conversationId, currentUserId, 'member'), 'Couldn’t step down'),
+      },
+    ]);
+  }
+
   function confirmLeave() {
     if (!conversationId || !meta) return;
     // Mirrors the server's succession: the longest-standing other member
-    // (members are loaded in joined order).
-    const otherAdmins = others.filter((m) => m.role === 'admin');
+    // (members are loaded in joined order; the roster only holds eligible
+    // accounts, as the server only picks those).
     const successor = isAdmin && otherAdmins.length === 0 ? others[0] : undefined;
     const lines = ['You’ll lose access to this conversation and its message history.'];
     if (others.length === 0) lines.push('You’re the last member, so the group will be deleted.');
@@ -189,6 +225,9 @@ export default function GroupInfoScreen() {
       <View style={styles.center}>
         <Text style={styles.stateTitle}>This group isn’t available</Text>
         <Text style={styles.stateBody}>You may have left or been removed from it, or it no longer exists.</Text>
+        <Pressable onPress={() => router.replace('/(tabs)/messages')} style={styles.retryButton} accessibilityRole="button">
+          <Text style={styles.retryText}>Back to Messages</Text>
+        </Pressable>
       </View>
     );
   } else {
@@ -244,6 +283,9 @@ export default function GroupInfoScreen() {
           <Text style={styles.subtitle}>
             {meta.members.length} {meta.members.length === 1 ? 'member' : 'members'}
           </Text>
+          <Text style={styles.subtitle} accessibilityLabel={isAdmin ? 'You’re an admin of this group' : 'You’re a member of this group'}>
+            {isAdmin ? 'You’re an admin' : 'You’re a member'}
+          </Text>
         </View>
 
         {isAdmin ? (
@@ -290,6 +332,17 @@ export default function GroupInfoScreen() {
               </Pressable>
               {isAdmin && !isMe ? (
                 <Pressable
+                  onPress={() => confirmRole(member, member.role === 'admin' ? 'member' : 'admin')}
+                  disabled={busy}
+                  hitSlop={8}
+                  style={styles.removeButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={member.role === 'admin' ? `Remove ${memberName(member)} as admin` : `Make ${memberName(member)} an admin`}>
+                  <Text style={styles.roleText}>{member.role === 'admin' ? 'Remove Admin' : 'Make Admin'}</Text>
+                </Pressable>
+              ) : null}
+              {isAdmin && !isMe ? (
+                <Pressable
                   onPress={() => confirmRemove(member)}
                   disabled={busy}
                   hitSlop={8}
@@ -302,6 +355,16 @@ export default function GroupInfoScreen() {
             </View>
           );
         })}
+
+        {isAdmin && otherAdmins.length > 0 ? (
+          <Pressable
+            onPress={confirmStepDown}
+            disabled={busy}
+            style={({ pressed }) => [styles.leaveButton, pressed && styles.pressed]}
+            accessibilityRole="button">
+            <Text style={styles.stepDownText}>Step Down as Admin</Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           onPress={confirmLeave}
@@ -639,6 +702,16 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: PV2.accent,
+  },
+  roleText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PV2.textSecondary,
+  },
+  stepDownText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: PV2.textPrimary,
   },
   leaveButton: {
     marginTop: 28,

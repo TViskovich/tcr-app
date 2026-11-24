@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { BETA_FEATURES, FEATURE_ROUTES, hiddenNotificationTypes, isExcludedPath, TRANSFER_NOTIFICATION_TYPES } from './beta-features.ts';
+import { BETA_FEATURES, FEATURE_ROUTES, hiddenNotificationTypes, isExcludedPath, localGroupMessagingOverride, TRANSFER_NOTIFICATION_TYPES } from './beta-features.ts';
 
 test('first-submission scope: Registry, Transfers, Group Messaging and Figurine creation are off', () => {
   assert.deepEqual(BETA_FEATURES, { registry: false, transfers: false, groupMessaging: false, figurineItems: false });
@@ -46,4 +46,15 @@ test('a malformed escape is refused rather than guessed', () => {
 
 test('transfer notifications are hidden while transfers are out of scope', () => {
   assert.deepEqual(hiddenNotificationTypes(), [...TRANSFER_NOTIFICATION_TYPES]);
+});
+
+test('Group Messaging local override: only a dev build, opted in, against a loopback Supabase', () => {
+  assert.equal(localGroupMessagingOverride(true, '1', 'http://127.0.0.1:55321'), true);
+  assert.equal(localGroupMessagingOverride(true, '1', 'http://localhost:54321/'), true);
+  assert.equal(localGroupMessagingOverride(false, '1', 'http://127.0.0.1:55321'), false, 'never in a release build');
+  assert.equal(localGroupMessagingOverride(true, undefined, 'http://127.0.0.1:55321'), false, 'needs the explicit opt-in');
+  assert.equal(localGroupMessagingOverride(true, 'true', 'http://127.0.0.1:55321'), false);
+  assert.equal(localGroupMessagingOverride(true, '1', 'https://abc.supabase.co'), false, 'never against a hosted project');
+  assert.equal(localGroupMessagingOverride(true, '1', 'http://127.0.0.1.evil.example'), false);
+  assert.equal(localGroupMessagingOverride(true, '1', undefined), false);
 });

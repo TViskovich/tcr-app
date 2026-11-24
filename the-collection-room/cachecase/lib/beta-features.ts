@@ -16,16 +16,31 @@
 // Pure module (no React Native imports) so it is unit-tested with Node
 // (lib/beta-features.test.ts).
 
+// Local end-to-end testing only (Group Messaging M2.2B): a DEVELOPMENT
+// build (__DEV__) whose Supabase URL is a loopback address, started with
+// EXPO_PUBLIC_LOCAL_GROUP_MESSAGING=1, turns Group Messaging on. A release
+// build (__DEV__ is false) or a hosted Supabase project never does, whatever
+// the environment says. The released value below stays false.
+// (Literal process.env.EXPO_PUBLIC_* reads, so Expo inlines them.)
+export function localGroupMessagingOverride(
+  dev: boolean = typeof __DEV__ !== 'undefined' && __DEV__ === true,
+  flag: string | undefined = process.env.EXPO_PUBLIC_LOCAL_GROUP_MESSAGING,
+  supabaseUrl: string | undefined = process.env.EXPO_PUBLIC_SUPABASE_URL,
+): boolean {
+  return dev && flag === '1' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(supabaseUrl ?? '');
+}
+
 export const BETA_FEATURES = {
   /** CacheCase Registry: CacheCase ID, registration, registry pages and history. */
   registry: false,
   /** Ownership transfers: the profile Transfers section, transfer screens and notifications. */
   transfers: false,
-  /** Group messaging: creating groups and Group Info. Existing group threads stay readable. */
-  groupMessaging: false,
+  /** Group messaging: creating groups and Group Info. Existing group threads stay readable.
+   *  false in every release build; see localGroupMessagingOverride for local testing. */
+  groupMessaging: localGroupMessagingOverride(),
   /** Figurine as a new-item type (its details form cannot save yet). */
   figurineItems: false,
-} as const;
+};
 
 export type BetaFeature = keyof typeof BETA_FEATURES;
 export const isEnabled = (feature: BetaFeature): boolean => BETA_FEATURES[feature];

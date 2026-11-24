@@ -526,9 +526,13 @@ SELECT isnt((SELECT public.get_or_create_conversation('00000000-0000-4000-8000-0
   'starting a DM with an active collector still works');
 RESET ROLE;
 SELECT pg_temp.logout();
-SELECT ok(to_regclass('public.conversation_group_departures') IS NULL
-      AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'conversations' AND column_name = 'kind'),
-  'Group Messaging stays inactive (no group schema)');
+-- 20261205120000: the group schema exists; "inactive" is now the server
+-- switch (create_group_conversation / add_group_members refuse while off).
+SELECT ok(NOT private.group_messaging_enabled()
+      AND (SELECT NOT c.enabled FROM private.group_messaging_config c WHERE c.id)
+      AND NOT has_table_privilege('service_role', 'private.group_messaging_config', 'UPDATE')
+      AND NOT has_table_privilege('authenticated', 'private.group_messaging_config', 'UPDATE'),
+  'Group Messaging stays inactive (server switch off, and only the database owner can turn it on)');
 SELECT is((SELECT count(*)::int FROM public.registered_cards WHERE id = '00000000-0000-4000-8000-0000a1cc0001'), 1,
   'registry rows are kept (dormant infrastructure untouched)');
 

@@ -179,7 +179,8 @@ SELECT is((SELECT count(*)::int FROM public.messages WHERE conversation_id = '00
   'the conversation with A (active again) is unaffected');
 RESET ROLE;
 SELECT pg_temp.logout();
-SELECT ok(to_regclass('public.conversation_group_departures') IS NULL, 'Group Messaging stays inactive');
+-- 20261205120000: the group schema exists; "inactive" is now the server switch.
+SELECT ok(NOT private.group_messaging_enabled(), 'Group Messaging stays inactive (server switch off)');
 
 SELECT * FROM finish();
 ROLLBACK;

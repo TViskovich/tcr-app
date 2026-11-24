@@ -1,23 +1,44 @@
 /// <reference types="node" />
-// Group Messaging M1 — end-to-end integration test against the LOCAL
-// Supabase stack only (supabase start). Five temporary collectors (A–E) sign
-// in through Auth and drive the same RPCs and table operations the app uses
-// (lib/group-chat.ts, lib/dm-send.ts, app/conversation/[id].tsx,
-// hooks/use-unread-messages.ts, app/(tabs)/notifications.tsx), each as their
-// own authenticated user. The service role is used only to create and delete
-// the fixture accounts and to remove leftover rows afterwards.
+// Group Messaging M2.2A — end-to-end API integration test of the client/data
+// contract against an ISOLATED LOCAL Supabase stack (e.g. this worktree's
+// "cachecase-gm"). Temporary collectors sign in through Auth and drive the
+// same RPCs and table operations the app uses (lib/group-chat.ts,
+// lib/dm-inbox.ts, lib/dm-send.ts, hooks/use-unread-messages.ts,
+// app/conversation/[id].tsx), each as their own authenticated user; error
+// copy comes from the app's own lib/group-chat-core.ts.
 //
-// Run (Node 24 runs .ts directly):
+// Server rules under test: 20261205120000_group_conversations.sql (M2.1 +
+// M2.1.1) — server switch, join-window visibility, prevent + hide blocking,
+// hidden (suspended) members, admin succession, leave vs remove, per-viewer
+// activity and roster.
+//
+// The group server switch is turned ON only for the part of the run that
+// needs it, and back OFF afterwards — also on failure, exception, Ctrl-C
+// (scripts/integration/group-gate.ts). It refuses to run against the primary
+// "cachecase" stack or anything that is not 127.0.0.1/localhost.
+//
+// Run (Node 24 runs .ts directly), from the worktree whose stack to use:
 //   node scripts/integration/group-messaging.ts
 //
-// Refuses to run unless the API URL is 127.0.0.1/localhost. Every fixture is
-// tagged (username prefix gmit_, app_metadata.fixture) and removed at the
-// end — and any leftovers from an interrupted earlier run are swept first.
-
+// The service role only creates/deletes fixture accounts and their rows;
+// suspensions are set/lifted with psql in the same isolated container (as
+// a moderator would). Every fixture is tagged (username prefix gmit_,
+// app_metadata.fixture) and removed at the end — leftovers from an
+// interrupted run are swept first.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+import {
+  GROUP_ERROR_COPY,
+  groupErrorCopy,
+  GROUPS_UNAVAILABLE,
+  parseActivityRows,
+  parseRosterRows,
+  summarizeUnread,
+} from '../../lib/group-chat-core.ts';
+import { groupGate, withGroupGateOn } from './group-gate.ts';
 
 const FIXTURE_TAG = 'group-messaging-it';
 const USERNAME_PREFIX = 'gmit_';
@@ -37,6 +58,10 @@ function localConfig() {
 }
 
 const config = localConfig();
+// Same stack, isolated only — refuses otherwise, before anything is written.
+const gate = groupGate(config.url);
+const psql = (sql: string) =>
+  execFileSync('docker', ['exec', gate.db, 'psql', '-U', 'postgres', '-X', '-v', 'ON_ERROR_STOP=1', '-Atc', sql], { encoding: 'utf8' }).trim();
 const clientOptions = { auth: { persistSession: false, autoRefreshToken: false } };
 const admin = createClient(config.url, config.serviceKey, clientOptions);
 
@@ -62,6 +87,15 @@ function eq(name: string, actual: unknown, expected: unknown) {
   check(name, a === e, `expected ${e}, got ${a}`);
 }
 
+// A refusal with this token, worded by the app's copy table.
+function refused(name: string, res: { error: { code?: string; message?: string } | null }, token: string) {
+  check(
+    `${name} → ${token}`,
+    res.error?.message?.trim() === token && groupErrorCopy(res.error) === (GROUP_ERROR_COPY[token] ?? groupErrorCopy(res.error)),
+    res.error ?? 'no error',
+  );
+}
+
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
 type Collector = { label: string; id: string; username: string; db: SupabaseClient };
@@ -82,7 +116,11 @@ async function sweepLeftovers() {
 }
 
 async function deleteFixtures(userIds: string[], conversationIds: string[]) {
-  // Every conversation any fixture is (or was) in — groups and DMs.
+  if (userIds.length) {
+    // Lift test suspensions so the accounts delete like any other.
+    psql(`UPDATE public.account_suspensions SET lifted_at = now(), lift_reason = 'test_cleanup'
+          WHERE lifted_at IS NULL AND user_id IN (${userIds.map((id) => `'${id}'`).join(',')})`);
+  }
   const { data: rows } = await admin.from('conversation_participants').select('conversation_id').in('user_id', userIds);
   const { data: made } = await admin.from('conversations').select('id').in('created_by', userIds);
   const convIds = [...new Set([...conversationIds, ...(rows ?? []).map((r) => r.conversation_id), ...(made ?? []).map((r) => r.id)])];
@@ -115,6 +153,10 @@ async function createCollector(label: string): Promise<Collector> {
   return { label, id: data.user.id, username, db };
 }
 
+const suspend = (u: Collector) => psql(`INSERT INTO public.account_suspensions (user_id, reason_code) VALUES ('${u.id}', 'spam')`);
+const lift = (u: Collector) =>
+  psql(`UPDATE public.account_suspensions SET lifted_at = now(), lift_reason = 'appeal_granted' WHERE user_id = '${u.id}' AND lifted_at IS NULL`);
+
 // ── App operations (same calls as the mobile app) ──────────────────────────
 
 const MESSAGE_COLUMNS =
@@ -123,11 +165,11 @@ const MESSAGE_COLUMNS =
 type Message = { id: string; sender_id: string; body: string | null; created_at: string };
 
 // lib/dm-send.ts writeDmMessage + stampSenderReadCursor.
-async function send(user: Collector, conversationId: string, body: string) {
+async function send(user: Collector, conversationId: string, body: string, createdAt?: string) {
   const id = randomUUID();
   const { data, error } = await user.db
     .from('messages')
-    .insert({ id, conversation_id: conversationId, sender_id: user.id, body })
+    .insert({ id, conversation_id: conversationId, sender_id: user.id, body, ...(createdAt ? { created_at: createdAt } : {}) })
     .select(MESSAGE_COLUMNS)
     .single();
   if (error) return { error, message: null };
@@ -140,7 +182,7 @@ async function send(user: Collector, conversationId: string, body: string) {
   return { error: null, message };
 }
 
-// app/conversation/[id].tsx fetch.
+// app/conversation/[id].tsx fetch (RLS-visible messages).
 async function messagesFor(user: Collector, conversationId: string) {
   const { data, error } = await user.db
     .from('messages')
@@ -151,8 +193,9 @@ async function messagesFor(user: Collector, conversationId: string) {
   if (error) throw new Error(`${user.label} messages read failed: ${error.message}`);
   return (data ?? []) as Message[];
 }
+const bodies = async (user: Collector, conversationId: string) => (await messagesFor(user, conversationId)).map((m) => m.body);
 
-// Opening the thread: last_read_at = newest message's created_at.
+// Opening the thread: last_read_at = newest loaded message's created_at.
 async function markRead(user: Collector, conversationId: string) {
   const list = await messagesFor(user, conversationId);
   const { error } = await user.db
@@ -163,258 +206,217 @@ async function markRead(user: Collector, conversationId: string) {
   if (error) throw new Error(`${user.label} mark read failed: ${error.message}`);
 }
 
-// hooks/use-unread-messages.ts rule: last_message_at > my last_read_at.
-async function isUnread(user: Collector, conversationId: string) {
+// lib/group-chat.ts fetchConversationActivity.
+async function activity(user: Collector) {
+  const { data, error } = await user.db.rpc('get_my_conversation_activity');
+  if (error) throw new Error(`${user.label} activity failed: ${error.message}`);
+  return parseActivityRows(data);
+}
+
+// lib/group-chat.ts fetchGroupRoster.
+async function roster(user: Collector, conversationId: string) {
+  const res = await user.db.rpc('get_group_members', { p_conversation_id: conversationId });
+  return { error: res.error, rows: parseRosterRows(res.data) };
+}
+
+// hooks/use-unread-messages.ts: DMs by conversations.last_message_at, groups
+// by activity (lib/group-chat-core summarizeUnread).
+async function badge(user: Collector) {
   const { data: mine } = await user.db
     .from('conversation_participants')
-    .select('last_read_at')
-    .eq('conversation_id', conversationId)
+    .select('conversation_id, last_read_at')
     .eq('user_id', user.id)
-    .maybeSingle();
-  const { data: conv } = await user.db.from('conversations').select('last_message_at').eq('id', conversationId).maybeSingle();
-  if (!conv?.last_message_at) return false;
-  return !mine?.last_read_at || new Date(conv.last_message_at) > new Date(mine.last_read_at);
+    .is('hidden_at', null);
+  const ids = (mine ?? []).map((r) => r.conversation_id as string);
+  const { data: convs } = ids.length
+    ? await user.db.from('conversations').select('id, last_message_at, kind').in('id', ids)
+    : { data: [] };
+  const lastRead = new Map((mine ?? []).map((r) => [r.conversation_id as string, r.last_read_at as string | null]));
+  const directs = (convs ?? [])
+    .filter((c) => c.kind !== 'group')
+    .map((c) => ({ lastMessageAt: c.last_message_at as string | null, lastReadAt: lastRead.get(c.id as string) ?? null }));
+  const groups = (convs ?? []).some((c) => c.kind === 'group') ? (await activity(user)).values() : [];
+  return summarizeUnread(directs, groups).count;
 }
 
-// lib/group-chat.ts loadConversationMeta (group-schema path).
-async function meta(user: Collector, conversationId: string) {
-  const [conv, parts] = await Promise.all([
-    user.db.from('conversations').select('id, kind, name').eq('id', conversationId).maybeSingle(),
-    user.db
-      .from('conversation_participants')
-      .select('user_id, role, joined_at, last_read_at')
-      .eq('conversation_id', conversationId)
-      .order('joined_at', { ascending: true })
-      .order('user_id', { ascending: true }),
-  ]);
-  if (conv.error) throw new Error(`${user.label} conversation read failed: ${conv.error.message}`);
-  if (parts.error) throw new Error(`${user.label} participants read failed: ${parts.error.message}`);
-  return conv.data
-    ? {
-        kind: conv.data.kind as string,
-        name: conv.data.name as string | null,
-        members: (parts.data ?? []) as { user_id: string; role: string; joined_at: string }[],
-      }
-    : null;
-}
-
-async function rpc(user: Collector, fn: string, args: Record<string, unknown>) {
-  return user.db.rpc(fn, args);
-}
-
-async function messageNotifications(user: Collector, conversationId: string) {
-  const { data, error } = await user.db
-    .from('notifications')
-    .select('id, actor_id, type, read')
-    .eq('user_id', user.id)
-    .eq('type', 'message')
-    .eq('conversation_id', conversationId);
+async function messageNotifications(user: Collector, conversationId: string, actorId?: string) {
+  let q = user.db.from('notifications').select('id, actor_id').eq('user_id', user.id).eq('type', 'message').eq('conversation_id', conversationId);
+  if (actorId) q = q.eq('actor_id', actorId);
+  const { data, error } = await q;
   if (error) throw new Error(`${user.label} notifications read failed: ${error.message}`);
-  return (data ?? []) as { actor_id: string }[];
+  return (data ?? []).length;
 }
 
 async function expectNoAccess(user: Collector, conversationId: string, label: string) {
-  eq(`${label}: conversation row hidden`, await meta(user, conversationId), null);
+  const conv = await user.db.from('conversations').select('id').eq('id', conversationId).maybeSingle();
+  eq(`${label}: conversation hidden (canSeeConversation → false)`, conv.data, null);
   eq(`${label}: messages hidden`, (await messagesFor(user, conversationId)).length, 0);
-  const { data: member } = await rpc(user, 'is_my_conversation', { p_conversation_id: conversationId });
-  eq(`${label}: is_my_conversation is false`, member, false);
+  check(`${label}: no activity row`, !(await activity(user)).has(conversationId));
+  refused(`${label}: roster`, await roster(user, conversationId), 'not_group_member');
   const { error } = await send(user, conversationId, 'should not land');
   check(`${label}: cannot send`, error?.code === '42501', error);
-  eq(`${label}: its message notifications were cleared`, (await messageNotifications(user, conversationId)).length, 0);
-  const { error: readErr, count } = await user.db
-    .from('conversation_participants')
-    .update({ last_read_at: new Date().toISOString() }, { count: 'exact' })
-    .eq('conversation_id', conversationId)
-    .eq('user_id', user.id);
-  check(`${label}: cannot touch a read marker`, !readErr && count === 0, readErr ?? { count });
+  eq(`${label}: no message notifications from it`, await messageNotifications(user, conversationId), 0);
 }
 
-// ── The lifecycle ──────────────────────────────────────────────────────────
+// ── The run ────────────────────────────────────────────────────────────────
 
 async function run(A: Collector, B: Collector, C: Collector, D: Collector, E: Collector) {
-  const name = (id: string) => [A, B, C, D, E].find((u) => u.id === id)?.label ?? id;
+  step('0. Preconditions');
+  eq('the server switch starts OFF', gate.isOn(), false);
 
-  step('1. A creates a group with B and C');
-  const created = await rpc(A, 'create_group_conversation', { p_member_ids: [B.id, C.id], p_name: null });
-  check('create_group_conversation succeeds', !created.error && typeof created.data === 'string', created.error);
-  const groupId = created.data as string;
-  createdConversations.add(groupId);
-  const m1 = await meta(B, groupId);
-  eq('kind is group, unnamed', [m1?.kind, m1?.name], ['group', null]);
-  eq('members in join order with roles', m1?.members.map((m) => `${name(m.user_id)}:${m.role}`).sort(), ['A:admin', 'B:member', 'C:member']);
-  for (const u of [A, B, C]) {
-    const { data } = await rpc(u, 'is_my_conversation', { p_conversation_id: groupId });
-    eq(`${u.label} is a member`, data, true);
-  }
-  eq('D (outsider) cannot see the group', await meta(D, groupId), null);
-  const tooSmall = await rpc(A, 'create_group_conversation', { p_member_ids: [B.id], p_name: null });
-  eq('a 2-person group is rejected', tooSmall.error?.message, 'group_invalid_member_count');
-
-  step('2. A sends a message');
-  const s1 = await send(A, groupId, 'Welcome to the group!');
-  check('A can send', !s1.error, s1.error);
-  const spoof = await B.db.from('messages').insert({ id: randomUUID(), conversation_id: groupId, sender_id: A.id, body: 'spoof' });
-  check('B cannot send as A', spoof.error?.code === '42501', spoof.error);
-  eq('B and C each unread, A not', [await isUnread(A, groupId), await isUnread(B, groupId), await isUnread(C, groupId)], [false, true, true]);
-
-  step('3. B replies and C reads');
-  await markRead(B, groupId);
-  const s2 = await send(B, groupId, 'Thanks — show us your grails');
-  check('B can reply', !s2.error, s2.error);
-  await markRead(C, groupId);
-
-  step('4. Ordering, senders, unread markers');
-  for (const u of [A, B, C]) {
-    const list = await messagesFor(u, groupId);
-    eq(`${u.label} sees both messages in order with senders`, list.map((m) => `${name(m.sender_id)}:${m.body}`), [
-      'A:Welcome to the group!',
-      'B:Thanks — show us your grails',
-    ]);
-  }
-  eq('unread: A yes (B replied), B no, C no', [await isUnread(A, groupId), await isUnread(B, groupId), await isUnread(C, groupId)], [true, false, false]);
-  const cRead = await C.db.from('conversation_participants').select('last_read_at').eq('conversation_id', groupId).eq('user_id', C.id).single();
-  eq("C's read marker is at B's reply", cRead.data?.last_read_at, s2.message?.created_at);
-  eq('A has 1 notification (from B)', (await messageNotifications(A, groupId)).map((n) => name(n.actor_id)), ['B']);
-  eq('B has 1 notification (from A)', (await messageNotifications(B, groupId)).map((n) => name(n.actor_id)), ['A']);
-  eq('C has 2 notifications (A, B)', (await messageNotifications(C, groupId)).map((n) => name(n.actor_id)).sort(), ['A', 'B']);
-
-  step('5. A adds D and E');
-  const added = await rpc(A, 'add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id, E.id] });
-  eq('add_group_members returns 2', added.data ?? added.error, 2);
-  const again = await rpc(A, 'add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id] });
-  eq('re-adding an existing member is rejected', again.error?.message, 'group_duplicate_member');
-  const m5 = await meta(A, groupId);
-  // D and E joined in one call (same joined_at), so their relative order is by user id.
-  eq('D and E listed last (newest joiners), as members', m5?.members.map((m) => `${name(m.user_id)}:${m.role}`).slice(3).sort(), ['D:member', 'E:member']);
-  eq('member count is 5', m5?.members.length, 5);
-  const { data: addedBy } = await admin.from('conversation_participants').select('user_id, added_by').eq('conversation_id', groupId).in('user_id', [D.id, E.id]);
-  check('D and E recorded as added by A', (addedBy ?? []).length === 2 && (addedBy ?? []).every((r) => r.added_by === A.id), addedBy);
-
-  step('6. New members read and participate');
-  for (const u of [D, E]) {
-    eq(`${u.label} sees the group history`, (await messagesFor(u, groupId)).length, 2);
-    eq(`${u.label} sees the conversation as unread`, await isUnread(u, groupId), true);
-  }
-  const s3 = await send(D, groupId, 'Hi all, D here');
-  check('D can send', !s3.error, s3.error);
-  await markRead(E, groupId);
-  const s4 = await send(E, groupId, 'E checking in');
-  check('E can send', !s4.error, s4.error);
-  eq('B sees all four messages in order', (await messagesFor(B, groupId)).map((m) => name(m.sender_id)), ['A', 'B', 'D', 'E']);
-  eq('D got a notification for E only (none from before joining)', (await messageNotifications(D, groupId)).map((n) => name(n.actor_id)), ['E']);
-  eq('E got a notification for D only', (await messageNotifications(E, groupId)).map((n) => name(n.actor_id)), ['D']);
-
-  step('7. B (member) attempts admin-only actions');
-  const denied = [
-    ['add_group_members', { p_conversation_id: groupId, p_member_ids: [randomUUID()] }],
-    ['rename_group', { p_conversation_id: groupId, p_name: 'B was here' }],
-    ['remove_group_member', { p_conversation_id: groupId, p_user_id: C.id }],
-    ['set_group_member_role', { p_conversation_id: groupId, p_user_id: B.id, p_role: 'admin' }],
-  ] as const;
-  for (const [fn, args] of denied) {
-    const res = await rpc(B, fn, args);
-    eq(`B ${fn} → not_group_admin`, res.error?.message, 'not_group_admin');
-  }
-  const directName = await B.db.from('conversations').update({ name: 'direct write' }).eq('id', groupId).select();
-  check('B cannot rename by writing the table', directName.error?.code === '42501' || (directName.data ?? []).length === 0, directName.error ?? directName.data);
-  const directRole = await B.db.from('conversation_participants').update({ role: 'admin' }).eq('conversation_id', groupId).eq('user_id', B.id).select();
-  check('B cannot promote itself by writing the table', directRole.error?.code === '42501' || (directRole.data ?? []).length === 0, directRole.error ?? directRole.data);
-  const directJoin = await B.db.from('conversation_participants').insert({ conversation_id: groupId, user_id: randomUUID() });
-  check('B cannot insert a participant row', directJoin.error?.code === '42501', directJoin.error);
-  const after7 = await meta(A, groupId);
-  eq('nothing changed: name, roles, member count', [after7?.name, after7?.members.filter((m) => m.role === 'admin').map((m) => name(m.user_id)), after7?.members.length], [null, ['A'], 5]);
-
-  step('8. A renames the group');
-  const renamed = await rpc(A, 'rename_group', { p_conversation_id: groupId, p_name: '  Grail Hunters  ' });
-  check('rename_group succeeds', !renamed.error, renamed.error);
-  for (const u of [B, C, D, E]) eq(`${u.label} sees the new name`, (await meta(u, groupId))?.name, 'Grail Hunters');
-  const tooLong = await rpc(A, 'rename_group', { p_conversation_id: groupId, p_name: 'x'.repeat(51) });
-  eq('a 51-character name is rejected', tooLong.error?.message, 'group_invalid_name');
-
-  step('9. A removes D');
-  const removed = await rpc(A, 'remove_group_member', { p_conversation_id: groupId, p_user_id: D.id });
-  check('remove_group_member succeeds', !removed.error, removed.error);
-  await expectNoAccess(D, groupId, 'D');
-  eq('D is no longer listed for others', (await meta(B, groupId))?.members.some((m) => m.user_id === D.id), false);
-  eq("D's earlier message stays in the history", (await messagesFor(A, groupId)).some((m) => m.sender_id === D.id), true);
-  const removeSelf = await rpc(A, 'remove_group_member', { p_conversation_id: groupId, p_user_id: A.id });
-  eq('admin cannot remove self (must leave)', removeSelf.error?.message, 'cannot_remove_self');
-
-  step('10. C leaves');
-  const left = await rpc(C, 'leave_group', { p_conversation_id: groupId });
-  check('leave_group succeeds', !left.error, left.error);
-  await expectNoAccess(C, groupId, 'C');
-  const readd = await rpc(A, 'add_group_members', { p_conversation_id: groupId, p_member_ids: [C.id] });
-  eq('a member who left cannot be re-added', readd.error?.message, 'group_member_unavailable');
-  const leaveAgain = await rpc(C, 'leave_group', { p_conversation_id: groupId });
-  eq('leaving again → not_group_member', leaveAgain.error?.message, 'not_group_member');
-
-  step('11. Member counts, admin permissions, notifications');
-  const m11 = await meta(E, groupId);
-  eq('3 members remain: A admin, B and E members', m11?.members.map((m) => `${name(m.user_id)}:${m.role}`).sort(), ['A:admin', 'B:member', 'E:member']);
-  const lastAdmin = await rpc(A, 'set_group_member_role', { p_conversation_id: groupId, p_user_id: A.id, p_role: 'member' });
-  eq('the only admin cannot demote itself', lastAdmin.error?.message, 'last_group_admin');
-  const promote = await rpc(A, 'set_group_member_role', { p_conversation_id: groupId, p_user_id: B.id, p_role: 'admin' });
-  check('A promotes B to admin', !promote.error, promote.error);
-  const bRename = await rpc(B, 'rename_group', { p_conversation_id: groupId, p_name: 'Grail Hunters II' });
-  check('B can now rename', !bRename.error, bRename.error);
-  const demote = await rpc(B, 'set_group_member_role', { p_conversation_id: groupId, p_user_id: B.id, p_role: 'member' });
-  check('B steps back down (A is still admin)', !demote.error, demote.error);
-  const eDenied = await rpc(E, 'rename_group', { p_conversation_id: groupId, p_name: 'nope' });
-  eq('E (member) still denied', eDenied.error?.message, 'not_group_admin');
-
-  const before = new Map<string, number>();
-  for (const u of [A, B, C, D, E]) before.set(u.label, (await messageNotifications(u, groupId)).length);
-  const s5 = await send(A, groupId, 'Final roll call');
-  check('A sends after the membership changes', !s5.error, s5.error);
-  const delta = async (u: Collector) => (await messageNotifications(u, groupId)).length - (before.get(u.label) ?? 0);
-  eq('new message notifies B and E only', [await delta(A), await delta(B), await delta(C), await delta(D), await delta(E)], [0, 1, 0, 0, 1]);
-  eq('C and D have no notifications for the group at all', [(await messageNotifications(C, groupId)).length, (await messageNotifications(D, groupId)).length], [0, 0]);
-
-  // Last-admin succession: A (only admin) leaves → longest-standing member (B) is promoted.
-  const aLeaves = await rpc(A, 'leave_group', { p_conversation_id: groupId });
-  check('A (sole admin) can leave', !aLeaves.error, aLeaves.error);
-  const m11b = await meta(B, groupId);
-  eq('B inherits admin; 2 members remain', m11b?.members.map((m) => `${name(m.user_id)}:${m.role}`), ['B:admin', 'E:member']);
-
-  step('12. One-on-one DMs are independent');
-  const dm1 = await rpc(A, 'get_or_create_conversation', { other_user_id: B.id });
-  check('A opens a DM with B', !dm1.error && typeof dm1.data === 'string', dm1.error);
-  const dmId = dm1.data as string;
+  step('1. Direct messages (baseline, switch OFF)');
+  const dm = await A.db.rpc('get_or_create_conversation', { other_user_id: B.id });
+  check('A opens a DM with B', !dm.error && typeof dm.data === 'string', dm.error);
+  const dmId = dm.data as string;
   createdConversations.add(dmId);
-  check('the DM is not the group (both were in it)', dmId !== groupId);
-  const dm2 = await rpc(B, 'get_or_create_conversation', { other_user_id: A.id });
-  eq('B gets the same DM back', dm2.data, dmId);
-  eq('DM is kind direct with 2 members', await meta(A, dmId).then((m) => [m?.kind, m?.name, m?.members.length]), ['direct', null, 2]);
-  const dmSend = await send(A, dmId, 'private hello');
-  check('A sends in the DM', !dmSend.error, dmSend.error);
-  const dmReply = await send(B, dmId, 'private reply');
-  check('B replies in the DM', !dmReply.error, dmReply.error);
-  eq('DM history is only the DM messages', (await messagesFor(B, dmId)).map((m) => m.body), ['private hello', 'private reply']);
-  eq('group history has no DM messages', (await messagesFor(B, groupId)).some((m) => m.body?.startsWith('private')), false);
-  eq('E (in the group) cannot see the A–B DM', await meta(E, dmId), null);
-  eq('B has one DM notification (from A)', (await messageNotifications(B, dmId)).map((n) => name(n.actor_id)), ['A']);
-  const peer = await A.db.from('conversation_participants').select('last_read_at').eq('conversation_id', dmId).neq('user_id', A.id).maybeSingle();
-  eq("A sees B's read receipt (DM peer cursor)", peer.data?.last_read_at, dmReply.message?.created_at);
-  const removedDm = await rpc(C, 'get_or_create_conversation', { other_user_id: D.id });
-  check('C and D (both out of the group) can still DM', !removedDm.error, removedDm.error);
-  if (removedDm.data) createdConversations.add(removedDm.data as string);
-  const cdSend = removedDm.data ? await send(C, removedDm.data as string, 'hey') : { error: 'no dm' };
-  check('C sends to D', !cdSend.error, cdSend.error);
-  const forged = await C.db
-    .from('messages')
-    .insert({ id: randomUUID(), conversation_id: removedDm.data as string, sender_id: C.id, body: 'time travel', created_at: '2000-01-01T00:00:00Z' })
-    .select('id, created_at')
-    .single();
-  check('client-supplied created_at is replaced by server time', !forged.error && !forged.data.created_at.startsWith('2000'), forged.data ?? forged.error);
-  const groupRpcOnDm = await rpc(A, 'add_group_members', { p_conversation_id: dmId, p_member_ids: [E.id] });
-  eq('group functions refuse a DM', groupRpcOnDm.error?.message, 'not_group_member');
+  check('A sends in the DM', !(await send(A, dmId, 'dm hello')).error);
+  check('B replies in the DM', !(await send(B, dmId, 'dm hi back')).error);
+  const dmConv = await A.db.from('conversations').select('kind, last_message_at').eq('id', dmId).single();
+  const dmMsgs = await messagesFor(A, dmId);
+  eq('DM is kind direct, last_message_at follows its latest message', [dmConv.data?.kind, dmConv.data?.last_message_at === dmMsgs.at(-1)?.created_at], ['direct', true]);
+  eq('DM: A reads both participant rows (unchanged)', (await A.db.from('conversation_participants').select('user_id').eq('conversation_id', dmId)).data?.length, 2);
+  eq('DM: A has 1 unread conversation (B replied)', await badge(A), 1);
+
+  step('2. Switch OFF refuses creating groups');
+  const off = await A.db.rpc('create_group_conversation', { p_member_ids: [B.id, C.id], p_name: 'Off' });
+  refused('create while OFF', off, 'group_messaging_disabled');
+  eq('…worded as "not available yet"', groupErrorCopy(off.error), GROUPS_UNAVAILABLE);
+
+  let groupId = '';
+  await withGroupGateOn(gate, async () => {
+    step('3. Switch ON: A creates a group with B and C');
+    eq('the switch is ON for this part only', gate.isOn(), true);
+    const created = await A.db.rpc('create_group_conversation', { p_member_ids: [B.id, C.id], p_name: '  Grail Hunters ' });
+    check('create_group_conversation succeeds', !created.error && typeof created.data === 'string', created.error);
+    groupId = created.data as string;
+    createdConversations.add(groupId);
+    const r = await roster(B, groupId);
+    eq('roster: A, B, C — A admin', r.rows.map((m) => `${m.userId === A.id ? 'A' : m.userId === B.id ? 'B' : 'C'}:${m.role}`), ['A:admin', 'B:member', 'C:member']);
+    eq('the table shows a member only their own row', (await B.db.from('conversation_participants').select('user_id').eq('conversation_id', groupId)).data?.map((x) => x.user_id), [B.id]);
+    const g = await B.db.from('conversations').select('kind, name').eq('id', groupId).single();
+    eq('kind group, trimmed name', [g.data?.kind, g.data?.name], ['group', 'Grail Hunters']);
+    refused('create with a block between picks (E blocks C first)', await (async () => {
+      await E.db.rpc('block_collector', { p_user_id: C.id });
+      const res = await A.db.rpc('create_group_conversation', { p_member_ids: [C.id, E.id], p_name: null });
+      await E.db.rpc('unblock_collector', { p_user_id: C.id });
+      return res;
+    })(), 'group_member_unavailable');
+    refused('a 2-person group', await A.db.rpc('create_group_conversation', { p_member_ids: [B.id], p_name: null }), 'group_invalid_member_count');
+
+    step('4. Messaging authorization');
+    const a1 = await send(A, groupId, 'Welcome to the group!');
+    check('A sends', !a1.error, a1.error);
+    const b1 = await send(B, groupId, 'Thanks — show us your grails');
+    check('B replies', !b1.error, b1.error);
+    const spoof = await B.db.from('messages').insert({ id: randomUUID(), conversation_id: groupId, sender_id: A.id, body: 'spoof' });
+    check('B cannot send as A', spoof.error?.code === '42501', spoof.error);
+    const forged = await send(C, groupId, 'from the past', '2000-01-01T00:00:00Z');
+    check('client-supplied created_at is replaced by server time', !forged.error && !forged.message!.created_at.startsWith('2000'), forged.error ?? forged.message);
+    eq('C reads all three in order', await bodies(C, groupId), ['Welcome to the group!', 'Thanks — show us your grails', 'from the past']);
+    eq('E (outsider) reads nothing', (await messagesFor(E, groupId)).length, 0);
+    check('E (outsider) cannot send', (await send(E, groupId, 'let me in')).error?.code === '42501');
+    refused('E (outsider) cannot see the roster', await roster(E, groupId), 'not_group_member');
+    const dmCheck = await B.db.from('messages').select('id').eq('conversation_id', dmId);
+    eq('C cannot see the A–B DM', (await messagesFor(C, dmId)).length, 0);
+    check('B still sees the DM', (dmCheck.data ?? []).length === 2, dmCheck.data);
+
+    step('5. Inbox activity and unread counts');
+    const aAct = (await activity(A)).get(groupId);
+    eq('A: 2 visible unread (B, C), newest = C’s message', [aAct?.unreadCount, aAct?.lastMessageAt === forged.message!.created_at], [2, true]);
+    await markRead(A, groupId);
+    eq('A: reading clears it', (await activity(A)).get(groupId)?.unreadCount, 0);
+    const groupRow = await A.db.from('conversations').select('created_at, last_message_at').eq('id', groupId).single();
+    eq('a group’s shared last_message_at does not move (creation time)', groupRow.data?.last_message_at, groupRow.data?.created_at);
+    eq('A’s badge: the DM only (group read)', await badge(A), 1);
+
+    step('6. Adding members: join window, blocks, admin-only');
+    refused('B (member) cannot add', await B.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id] }), 'not_group_admin');
+    const added = await A.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id, E.id] });
+    eq('A adds D and E', added.data, 2);
+    eq('D sees no history from before joining', (await messagesFor(D, groupId)).length, 0);
+    eq('D has nothing unread yet', (await activity(D)).get(groupId)?.unreadCount, 0);
+    const a2 = await send(A, groupId, 'Hi D and E');
+    check('A posts after they joined', !a2.error);
+    eq('D sees only that message', await bodies(D, groupId), ['Hi D and E']);
+
+    step('7. Blocked and hidden content does not leak into activity');
+    await D.db.rpc('block_collector', { p_user_id: B.id }); // D blocks B, both stay in the group
+    const b2 = await send(B, groupId, 'B after the block');
+    check('B (blocked) can still post (no silencing)', !b2.error, b2.error);
+    const dAct = (await activity(D)).get(groupId);
+    eq('D: B’s message is not unread, not the newest', [dAct?.unreadCount, dAct?.lastMessageAt === a2.message!.created_at], [1, true]);
+    eq('D: B’s message is not in the thread / preview', (await bodies(D, groupId)).includes('B after the block'), false);
+    eq('D: no notification from B', await messageNotifications(D, groupId, B.id), 0);
+    const bRead = (await roster(D, groupId)).rows.find((m) => m.userId === B.id)?.readThrough;
+    check('D: B’s read position is clamped to a message D can see', bRead === a2.message!.created_at, { bRead, visible: a2.message!.created_at });
+    eq('E: B’s message counts normally', (await activity(E)).get(groupId)?.unreadCount, 2);
+    const c2 = await send(C, groupId, 'C’s latest');
+    eq('A: C’s message is the newest; 2 unread since A last posted (B, C)', [(await activity(A)).get(groupId)?.lastMessageAt === c2.message?.created_at, (await activity(A)).get(groupId)?.unreadCount], [true, 2]);
+    suspend(C); // C’s messages disappear for everyone else
+    const aAfter = (await activity(A)).get(groupId);
+    check('A: a suspended member’s messages leave ordering and unread', aAfter?.lastMessageAt === b2.message!.created_at && aAfter?.unreadCount === 1, aAfter);
+    eq('A: suspended C is left out of the roster', (await roster(A, groupId)).rows.some((m) => m.userId === C.id), false);
+    const cSend = await send(C, groupId, 'suspended');
+    eq('C (suspended) cannot post: account_suspended', cSend.error?.message, 'account_suspended');
+    eq('C (suspended) reads nothing', (await messagesFor(C, groupId)).length, 0);
+
+    step('8. Administration and succession');
+    refused('B cannot rename', await B.db.rpc('rename_group', { p_conversation_id: groupId, p_name: 'mine' }), 'not_group_admin');
+    refused('B cannot remove', await B.db.rpc('remove_group_member', { p_conversation_id: groupId, p_user_id: E.id }), 'not_group_admin');
+    const direct = await B.db.from('conversation_participants').update({ role: 'admin' }).eq('conversation_id', groupId).eq('user_id', B.id).select();
+    check('B cannot promote itself by writing the table', direct.error?.code === '42501', direct.error ?? direct.data);
+    const directName = await B.db.from('conversations').update({ name: 'x' }).eq('id', groupId).select();
+    check('B cannot rename by writing the table', directName.error?.code === '42501', directName.error ?? directName.data);
+    check('A renames', !(await A.db.rpc('rename_group', { p_conversation_id: groupId, p_name: 'Grail Hunters II' })).error);
+    refused('A cannot make suspended C admin', await A.db.rpc('set_group_member_role', { p_conversation_id: groupId, p_user_id: C.id, p_role: 'admin' }), 'group_member_unavailable');
+    refused('A (sole admin) cannot step down', await A.db.rpc('set_group_member_role', { p_conversation_id: groupId, p_user_id: A.id, p_role: 'member' }), 'last_group_admin');
+    suspend(A); // the sole admin is suspended
+    eq('succession: B (longest-standing eligible) is now admin', (await roster(B, groupId)).rows.find((m) => m.userId === B.id)?.role, 'admin');
+    eq('suspended A cannot act: account_suspended', (await A.db.rpc('rename_group', { p_conversation_id: groupId, p_name: 'A' })).error?.message, 'account_suspended');
+    check('B (successor) can rename', !(await B.db.rpc('rename_group', { p_conversation_id: groupId, p_name: 'Grail Hunters III' })).error);
+    lift(A);
+    eq('restored A is a member, not admin', (await roster(A, groupId)).rows.find((m) => m.userId === A.id)?.role, 'member');
+    refused('restored A cannot rename', await A.db.rpc('rename_group', { p_conversation_id: groupId, p_name: 'A' }), 'not_group_admin');
+
+    step('9. Removal, re-adding, rejoining');
+    check('B removes D', !(await B.db.rpc('remove_group_member', { p_conversation_id: groupId, p_user_id: D.id })).error);
+    await send(B, groupId, 'while D was out');
+    await expectNoAccess(D, groupId, 'D (removed)');
+    refused('re-adding D is refused while D and B have a block', await B.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id] }), 'group_member_unavailable');
+    await D.db.rpc('unblock_collector', { p_user_id: B.id });
+    eq('after the unblock B re-adds D (removal is not leaving)', (await B.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [D.id] })).data, 1);
+    eq('rejoined D sees nothing from before (not even their earlier membership)', (await messagesFor(D, groupId)).length, 0);
+    await send(E, groupId, 'welcome back D');
+    eq('rejoined D sees what comes after', await bodies(D, groupId), ['welcome back D']);
+
+    step('10. Leaving');
+    check('E leaves', !(await E.db.rpc('leave_group', { p_conversation_id: groupId })).error);
+    await expectNoAccess(E, groupId, 'E (left)');
+    refused('someone who left cannot be re-added to that group', await B.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [E.id] }), 'group_member_unavailable');
+    refused('E cannot leave twice', await E.db.rpc('leave_group', { p_conversation_id: groupId }), 'not_group_member');
+  });
+
+  step('11. Switch OFF again');
+  eq('the switch is back OFF', gate.isOn(), false);
+  refused('adding while OFF', await B.db.rpc('add_group_members', { p_conversation_id: groupId, p_member_ids: [E.id] }), 'group_messaging_disabled');
+  check('leaving still works while OFF (D leaves)', !(await D.db.rpc('leave_group', { p_conversation_id: groupId })).error);
+  check('messaging in an existing group still works', !(await send(B, groupId, 'still here')).error);
+
+  step('12. Direct messages unaffected');
+  eq('the A–B DM still holds just its 2 messages', (await messagesFor(A, dmId)).length, 2);
+  check('A can still send in the DM', !(await send(A, dmId, 'dm after the group')).error);
+  eq('get_or_create_conversation still returns the same DM, never the group', (await B.db.rpc('get_or_create_conversation', { other_user_id: A.id })).data, dmId);
+  refused('group functions refuse a DM', await A.db.rpc('rename_group', { p_conversation_id: dmId, p_name: 'x' }), 'not_group_member');
 }
 
 // ── Main ───────────────────────────────────────────────────────────────────
 
 async function main() {
-  console.log(`Local Supabase: ${config.url}  (run ${runId})`);
+  console.log(`Local Supabase: ${config.url}  (stack ${gate.project}, run ${runId})`);
+  if (gate.isOn()) {
+    console.log('The group switch was left ON by an earlier run — turning it OFF first.');
+    gate.setOn(false);
+  }
   const swept = await sweepLeftovers();
   if (swept) console.log(`Removed ${swept} leftover fixture account(s) from an earlier run.`);
 
@@ -434,13 +436,13 @@ async function main() {
     const leftoverConvs = createdConversations.size
       ? await admin.from('conversations').select('id').in('id', [...createdConversations])
       : { data: [] };
-    console.log(`\nCleanup: ${users.length} accounts deleted; leftover profiles ${leftover.data?.length ?? '?'}, leftover conversations ${leftoverConvs.data?.length ?? '?'}.`);
+    console.log(`\nCleanup: ${users.length} accounts deleted; leftover profiles ${leftover.data?.length ?? '?'}, leftover conversations ${leftoverConvs.data?.length ?? '?'}; switch ${gate.isOn() ? 'ON (!)' : 'OFF'}.`);
   }
 
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed${fatal ? ' (run aborted early)' : ''}.`);
   for (const f of failed) console.log(`  FAIL [${f.step}] ${f.name}${f.detail ? ` — ${f.detail}` : ''}`);
-  process.exitCode = failed.length || fatal ? 1 : 0;
+  process.exitCode = failed.length || fatal || gate.isOn() ? 1 : 0;
 }
 
 await main();

@@ -11,10 +11,12 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
+  type ViewToken,
 } from 'react-native';
 
 import * as Crypto from 'expo-crypto';
@@ -57,7 +59,16 @@ import {
   stampSenderReadCursor,
   writeDmMessage,
 } from '@/lib/dm-send';
-import { type ConversationMeta, groupTitle, loadConversationMeta, memberName } from '@/lib/group-chat';
+import {
+  accessLostCopy,
+  canSeeConversation,
+  type ConversationMeta,
+  fetchGroupRoster,
+  groupTitle,
+  knownConversationKinds,
+  loadConversationMeta,
+  memberName,
+} from '@/lib/group-chat';
 import { navigateToProfile } from '@/lib/profile-navigation';
 import { supabase } from '@/lib/supabase';
 import { BLOCK_COPY, blockCollector, getBlockStatus, subscribeBlockChanges, unblockCollector } from '@/lib/user-blocks';
@@ -82,6 +93,8 @@ const TAB_BAR_CLEARANCE = TAB_BAR_HEIGHT + 16;
 // refresh (poll/focus) auto-scrolls to a newly-arrived message; beyond it,
 // the user is treated as reading older history and left undisturbed.
 const NEAR_BOTTOM_THRESHOLD = 90;
+// "On screen" for the opening reveal: at least half of the newest row.
+const NEWEST_VIEWABILITY = { itemVisiblePercentThreshold: 50 };
 
 type Message = DmMessage;
 
@@ -165,6 +178,17 @@ export default function ConversationScreen() {
   useEffect(() => {
     isGroupRef.current = isGroup;
   }, [isGroup]);
+  // Latest meta for the poll callback (group roster refresh).
+  const metaRef = useRef<ConversationMeta | null>(null);
+  useEffect(() => {
+    metaRef.current = meta;
+  }, [meta]);
+  // Remember what this conversation was while it is visible, so a later
+  // open that finds it gone can still say "group" (no server lookup).
+  const metaKind = meta?.kind ?? null;
+  useEffect(() => {
+    if (currentUserId && convId && metaKind) knownConversationKinds.remember(currentUserId, convId, metaKind);
+  }, [currentUserId, convId, metaKind]);
   // Profiles of people who sent messages but are no longer members (left or
   // removed), so their old messages still show who wrote them.
   const [formerSenders, setFormerSenders] = useState<Map<string, OtherUser>>(() => new Map());
@@ -248,6 +272,26 @@ export default function ConversationScreen() {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const flatListRef = useRef<FlatList<Message>>(null);
 
+  // Scrolls to the newest message using the native scroll view's real,
+  // laid-out content size. Not FlatList.scrollToEnd: that computes the end
+  // from VirtualizedList's per-row metrics, which are still average-height
+  // ESTIMATES for rows that have just mounted when onContentSizeChange
+  // fires — so with tall newest rows (photos, wrapped text) it landed short
+  // of the newest message and nothing corrected it.
+  function scrollToNewest(animated: boolean) {
+    // FlatList's scroll ref is its ScrollView (typed loosely as View | ScrollView).
+    (flatListRef.current?.getNativeScrollRef() as ScrollView | null | undefined)?.scrollToEnd({ animated });
+  }
+
+  // Own send: one scroll to the newest message after the new row commits.
+  // From older history the row is outside the rendered window, so it can't
+  // trigger handleContentSizeChange itself; this scroll brings the tail into
+  // the window, and the follow-up content-size changes keep it at the end.
+  const [sendScrollRequest, setSendScrollRequest] = useState(0);
+  useEffect(() => {
+    if (sendScrollRequest) scrollToNewest(true);
+  }, [sendScrollRequest]);
+
   // Mirrors `messages` synchronously for loadMessages' authoritative-compare
   // logic below, which runs from a setInterval/AppState closure that must
   // never read a stale `messages` value captured at effect-setup time.
@@ -263,23 +307,43 @@ export default function ConversationScreen() {
   // every send scroll to bottom.
   const isNearBottomRef = useRef(true);
 
-  // Opening position. The list isn't inverted, so it renders and measures
-  // the OLDEST rows first: a single scrollToEnd lands on an end estimated
-  // from those rows' average height, and stops short (≈2 messages above the
-  // newest) once the real newest rows — photo frames, status lines, day
-  // separators — are measured. Instead, while opening, every content-size
-  // or viewport change re-pins to the true end (pinToBottomIfOpening) until
-  // the user first drags; and the list stays invisible until it is actually
-  // settled at the bottom, so the jump from the top is never seen.
+  // Opening position. The list isn't inverted, so it mounts the OLDEST rows
+  // first, in batches, and the newest rows are measured last. While opening,
+  // every content-size or viewport change re-pins to the true native end
+  // (scrollToNewest via handleContentSizeChange/handleListLayout) until the
+  // user first drags; and the list stays invisible until the newest row is
+  // actually on screen, so the walk down from the top is never seen.
   const pinToBottomRef = useRef(true);
   const listHeightRef = useRef(0);
   const [listRevealed, setListRevealed] = useState(false);
-  // Safety net only — the list is normally revealed by settling at the
-  // bottom (handleMessagesScroll / pinToBottomIfOpening). This guarantees
-  // it can never stay invisible if no qualifying scroll/size event arrives.
+  // True while the user's finger (or the fling it started) is moving the
+  // list. Only those scrolls may mark the reader as "away from the bottom":
+  // the app's own animated scrolls pass through intermediate offsets that
+  // must not be mistaken for the reader leaving, and new content must never
+  // be scrolled into view under an active drag.
+  const userScrollingRef = useRef(false);
+  // The newest row's key — the list is revealed once THAT row is on screen
+  // (handleViewableItemsChanged), not merely once the list sits at the end
+  // of whatever has rendered so far: rows mount oldest-first in batches, and
+  // the end of an early batch is still old history.
+  const newestIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pendingOwn = inFlight && !messages.some((m) => m.id === inFlight.id) ? inFlight.id : null;
+    newestIdRef.current = pendingOwn ?? messages[messages.length - 1]?.id ?? null;
+  }, [messages, inFlight]);
+  const handleViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: ViewToken<Message>[] }) => {
+      if (viewableItems.some((v) => v.key === newestIdRef.current)) setListRevealed(true);
+    },
+    [],
+  );
+  // Safety net only — the list is normally revealed by the newest row coming
+  // into view (or by short content fitting). This guarantees it can never
+  // stay invisible if no qualifying event arrives; it is deliberately longer
+  // than a normal settle so it doesn't expose the list mid-way.
   useEffect(() => {
     if (loading || listRevealed) return;
-    const timer = setTimeout(() => setListRevealed(true), 400);
+    const timer = setTimeout(() => setListRevealed(true), 2000);
     return () => clearTimeout(timer);
   }, [loading, listRevealed]);
 
@@ -293,14 +357,9 @@ export default function ConversationScreen() {
     otherUserId: otherUser?.id,
   });
 
-  // The indicator renders as the list footer, i.e. below the newest message.
-  // Only follow it into view when the reader is already at the bottom —
-  // never yank someone reading older history back down.
-  useEffect(() => {
-    if (peerTyping && isNearBottomRef.current) {
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
-    }
-  }, [peerTyping]);
+  // The typing indicator renders as the list footer, below the newest
+  // message; like any new content it is followed into view by
+  // handleContentSizeChange only when the reader is already at the bottom.
 
   // Resolve any attachment item ids not yet requested — one batched lookup
   // per new set of ids, covering initial load, polled arrivals and own sends
@@ -414,9 +473,14 @@ export default function ConversationScreen() {
         // Peer read cursor rides the same poll — no Realtime (see the
         // polling effect below). Checked before the messages "unchanged"
         // early-return, since a read update arrives without any new rows.
-        // DMs only: groups show no read receipts in M1.
+        // Groups: the roster (get_group_members) instead — read positions
+        // clamped to messages this user can see, effective roles; null when
+        // they are no longer a member.
         isGroupRef.current
-          ? Promise.resolve({ data: null, error: null })
+          ? fetchGroupRoster(convId, signal).then(
+              (roster) => ({ data: null, error: null, roster }),
+              (error: unknown) => ({ data: null, error: error as { message: string }, roster: undefined }),
+            )
           : supabase
               .from('conversation_participants')
               .select('last_read_at')
@@ -432,9 +496,44 @@ export default function ConversationScreen() {
       // discard a stale result.
       if (signal.aborted) return;
 
-      if (peerRes.error) {
+      const roster = 'roster' in peerRes ? peerRes.roster : undefined;
+      if (isGroupRef.current && roster === null) {
+        // No longer a member (removed, or the group was deleted).
+        setAccessLost(true);
+        setMessages([]);
+        messagesRef.current = [];
+        return;
+      }
+      const current = metaRef.current;
+      if (isGroupRef.current && roster && current?.kind === 'group') {
+        const sameMembers =
+          current.members.length === roster.length && roster.every((r) => current.members.some((m) => m.id === r.userId));
+        if (!sameMembers) {
+          // Someone joined, left or became hidden: reload names and avatars too.
+          loadConversationMeta(convId, signal)
+            .then((next) => {
+              if (next && !signal.aborted) setMeta(next);
+            })
+            .catch(() => {});
+        }
+        setMeta((prev) => {
+          if (!prev || prev.kind !== 'group' || !sameMembers) return prev;
+          const byId = new Map(roster.map((r) => [r.userId, r]));
+          const changed = prev.members.some(
+            (m) => byId.get(m.id)?.readThrough !== m.lastReadAt || byId.get(m.id)?.role !== m.role,
+          );
+          if (!changed) return prev;
+          return {
+            ...prev,
+            members: prev.members.map((m) => {
+              const r = byId.get(m.id);
+              return r ? { ...m, lastReadAt: r.readThrough, role: r.role } : m;
+            }),
+          };
+        });
+      } else if (peerRes.error) {
         if (__DEV__) console.error('[Conversation] peer read refresh failed:', peerRes.error.message);
-      } else {
+      } else if (!isGroupRef.current) {
         const nextPeerReadAt = (peerRes.data as { last_read_at: string | null } | null)?.last_read_at ?? null;
         setPeerReadAt((prev) => (prev === nextPeerReadAt ? prev : nextPeerReadAt));
       }
@@ -449,11 +548,13 @@ export default function ConversationScreen() {
 
       const fetched = (data ?? []) as Message[];
       const prev = messagesRef.current;
-      // Every message vanishing means this user lost access (removed from
-      // the group, or it was deleted) rather than the history emptying —
-      // confirm with the caller-scoped membership check before showing it.
-      if (fetched.length === 0 && prev.length > 0) {
-        const { data: stillMember } = await supabase.rpc('is_my_conversation', { p_conversation_id: convId });
+      // In a group, every message vanishing usually means this user lost
+      // access (removed, or the group was deleted) — but it can also be that
+      // every remaining sender is now hidden from them (a block, a
+      // suspension). Confirm with RLS: can they still see the conversation?
+      // DMs keep their existing behaviour (no check).
+      if (isGroupRef.current && fetched.length === 0 && prev.length > 0) {
+        const stillMember = await canSeeConversation(convId);
         if (signal.aborted) return;
         if (stillMember === false) {
           setAccessLost(true);
@@ -481,10 +582,8 @@ export default function ConversationScreen() {
       // this one is the correctness guarantee, the effect covers callers
       // that update `messages` some other way (e.g. finalizeSentMessage).
       messagesRef.current = fetched;
-
-      if (isNearBottomRef.current) {
-        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
-      }
+      // A new arrival is scrolled into view by handleContentSizeChange once
+      // its row is laid out — only if the reader is at the bottom.
 
       // Only advance last_read_at when this fetch actually surfaced a new
       // incoming (not-own) message — never on an unchanged tick, and never
@@ -589,8 +688,8 @@ export default function ConversationScreen() {
         }
 
         const loadedMessages = (messagesRes.data ?? []) as Message[];
-        // Opens at the bottom via pinToBottomIfOpening (FlatList's
-        // onContentSizeChange/onLayout), not a timed scrollToEnd.
+        // Opens at the bottom via handleContentSizeChange/handleListLayout
+        // (FlatList's onContentSizeChange/onLayout), not a timed scroll.
         pinToBottomRef.current = true;
         setMessages(loadedMessages);
 
@@ -804,8 +903,8 @@ export default function ConversationScreen() {
     // but a second writer would produce a duplicate, user-visible
     // notification row on every send. Removed; the trigger is the sole
     // writer.
-
-    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+    // (Kept in view by handleContentSizeChange — performSend already made
+    // the reader "at the bottom" for this send.)
   }
 
   // The actual durable-write attempt for one logical send — callable both
@@ -842,7 +941,10 @@ export default function ConversationScreen() {
       created_at: new Date().toISOString(),
       ...attachmentColumns(attachment),
     });
-    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+    // Sending always brings your own message into view, even from older
+    // history (see sendScrollRequest).
+    isNearBottomRef.current = true;
+    setSendScrollRequest((n) => n + 1);
 
     try {
       // Insert + ambiguous-outcome reconciliation + error classification
@@ -883,6 +985,12 @@ export default function ConversationScreen() {
           // absent / not_shareable / rejected — definitively not committed.
           setNewMessage(body ?? '');
           setPendingSend(null);
+          // A group send refused because this user is no longer a member:
+          // show that, instead of a send failure they can only retry.
+          if (isGroupRef.current && (await canSeeConversation(convId)) === false) {
+            setAccessLost(true);
+            return 'failed';
+          }
           return result.kind === 'not_shareable' ? 'not_shareable' : 'failed';
       }
     } finally {
@@ -1117,25 +1225,39 @@ export default function ConversationScreen() {
 
   // Updates isNearBottomRef only — a ref write, not state, so this never
   // triggers a render on its own regardless of scroll frequency. Read by
-  // loadMessages to decide whether an incoming-message refresh should
-  // auto-scroll or leave the user's reading position alone.
+  // handleContentSizeChange/handleListLayout to decide whether new content
+  // or a smaller viewport should keep the newest message in view, or leave
+  // the user's reading position alone. Only the user's own scrolling can
+  // move the reader away from the bottom (see userScrollingRef).
   function handleMessagesScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentSize, layoutMeasurement, contentOffset } = e.nativeEvent;
     const distanceFromBottom = contentSize.height - layoutMeasurement.height - contentOffset.y;
-    isNearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
-    if (!listRevealed && distanceFromBottom <= 2) setListRevealed(true);
+    if (distanceFromBottom <= NEAR_BOTTOM_THRESHOLD) isNearBottomRef.current = true;
+    else if (userScrollingRef.current) isNearBottomRef.current = false;
   }
 
   // While opening (until the user's first drag), keep the list pinned to its
-  // true end as rows are measured, attachment cards resolve, or the viewport
-  // changes (composer, banner, keyboard). Content that already fits the
-  // viewport needs no scroll, so it's revealed directly.
-  function pinToBottomIfOpening(contentHeight?: number) {
-    if (!pinToBottomRef.current) return;
-    flatListRef.current?.scrollToEnd({ animated: false });
-    if (!listRevealed && contentHeight !== undefined && contentHeight <= listHeightRef.current) {
-      setListRevealed(true);
+  // true end as rows mount and are measured and attachment cards resolve.
+  // Afterwards, follow new content (own sends, arrivals, typing indicator,
+  // a resolving card) only while the reader is at the bottom and not
+  // dragging. Content that already fits the viewport needs no scroll, so
+  // it's revealed directly.
+  function handleContentSizeChange(contentHeight: number) {
+    if (pinToBottomRef.current) {
+      scrollToNewest(false);
+      if (!listRevealed && contentHeight <= listHeightRef.current) setListRevealed(true);
+    } else if (isNearBottomRef.current && !userScrollingRef.current) {
+      scrollToNewest(true);
     }
+  }
+
+  // The viewport changed (keyboard, composer growing, pending-send banner):
+  // keep the newest message above the composer if the reader was at the
+  // bottom, instead of letting it slide under the shrunken edge.
+  function handleListLayout(height: number) {
+    listHeightRef.current = height;
+    if (pinToBottomRef.current) scrollToNewest(false);
+    else if (isNearBottomRef.current && !userScrollingRef.current) scrollToNewest(true);
   }
 
   // A direct conversation whose other participant no longer exists: their
@@ -1160,12 +1282,17 @@ export default function ConversationScreen() {
   // recently". @handle when the title is a distinct display name; otherwise
   // a plain context label.
   const knownUsername = otherUser?.username ?? (paramUsername ? String(paramUsername) : null);
+  // What this session already knew the conversation to be (never a server
+  // lookup) — only consulted once it's no longer visible.
+  const lostKind = accessLost ? (isGroup ? 'group' : knownConversationKinds.lookup(currentUserId, convId)) : null;
   const headerSubtitle = counterpartDeleted
     ? 'This account no longer exists'
     : peerHidden && !isGroup
     ? 'CacheCase collector'
     : isGroup && meta
     ? `${meta.members.length} ${meta.members.length === 1 ? 'member' : 'members'}`
+    : lostKind === 'group'
+    ? 'Group'
     : knownUsername && displayTitle !== knownUsername
       ? `@${knownUsername}`
       : 'CacheCase collector';
@@ -1195,6 +1322,12 @@ export default function ConversationScreen() {
     }
   }
   const peerReadMs = peerReadAt ? Date.parse(peerReadAt) : null;
+  const groupOthers = isGroup && meta ? meta.members.filter((m) => m.id !== currentUserId) : [];
+  const groupReaders = (createdAt: string) => {
+    const at = Date.parse(createdAt);
+    return groupOthers.filter((m) => m.lastReadAt && Date.parse(m.lastReadAt) >= at).length;
+  };
+  const groupReadKey = groupOthers.map((m) => m.lastReadAt ?? '').join(',');
 
   const header = (
     <ConversationHeader
@@ -1278,15 +1411,28 @@ export default function ConversationScreen() {
   }
 
   if (accessLost) {
+    // A group they were in (removed, left elsewhere, or deleted) gets its own
+    // words and a way back; DMs keep their existing state. meta is kept when
+    // access is lost mid-session (the poll), so a group still reads as one.
+    // A first load that finds nothing relies only on what this signed-in
+    // session was already shown (inbox, an earlier open, Group Info) — never
+    // a new server lookup; unknown → the neutral wording.
+    const lost = accessLostCopy(lostKind);
     return (
       <View style={styles.container}>
         {ambient}
         {header}
         <View style={styles.center}>
-          <Text style={styles.unavailableTitle}>This conversation isn’t available</Text>
-          <Text style={styles.unavailableBody}>
-            It may no longer exist, you may have left it, or someone in it isn’t available right now.
-          </Text>
+          <Text style={styles.unavailableTitle}>{lost.title}</Text>
+          <Text style={styles.unavailableBody}>{lost.body}</Text>
+          {lost.backToMessages ? (
+            <Pressable
+              onPress={() => router.replace('/(tabs)/messages')}
+              style={styles.unavailableAction}
+              accessibilityRole="button">
+              <Text style={styles.unavailableActionText}>Back to Messages</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     );
@@ -1308,7 +1454,7 @@ export default function ConversationScreen() {
           ref={flatListRef}
           style={[styles.flex, !listRevealed && styles.listSettling]}
           data={displayMessages}
-          extraData={`${peerReadAt ?? ''}|${sendingId ?? ''}|${itemPreviews.size}|${meta?.members.length ?? 0}|${formerSenders.size}`}
+          extraData={`${peerReadAt ?? ''}|${groupReadKey}|${sendingId ?? ''}|${itemPreviews.size}|${meta?.members.length ?? 0}|${formerSenders.size}`}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
@@ -1331,8 +1477,14 @@ export default function ConversationScreen() {
               if (item.id === sendingId) {
                 status = 'Sending…';
               } else if (!isGroup && peerReadMs !== null && peerReadMs >= Date.parse(item.created_at)) {
-                // Read receipts are DM-only in M1.
                 status = 'Read';
+                statusRead = true;
+              } else if (isGroup && groupReaders(item.created_at) > 0) {
+                // Group: how many other visible members have read this far
+                // (clamped positions from get_group_members — never a
+                // hidden account, never a hidden message's time).
+                const readers = groupReaders(item.created_at);
+                status = readers === groupOthers.length ? 'Read by everyone' : `Read by ${readers}`;
                 statusRead = true;
               } else {
                 status = 'Sent';
@@ -1397,15 +1549,23 @@ export default function ConversationScreen() {
           }
           onScroll={handleMessagesScroll}
           scrollEventThrottle={100}
-          onContentSizeChange={(_, contentHeight) => pinToBottomIfOpening(contentHeight)}
-          onLayout={(e) => {
-            listHeightRef.current = e.nativeEvent.layout.height;
-            pinToBottomIfOpening();
-          }}
+          onContentSizeChange={(_, contentHeight) => handleContentSizeChange(contentHeight)}
+          onLayout={(e) => handleListLayout(e.nativeEvent.layout.height)}
+          viewabilityConfig={NEWEST_VIEWABILITY}
+          onViewableItemsChanged={handleViewableItemsChanged}
           onScrollBeginDrag={() => {
             // The user has taken over scrolling — stop pinning.
             pinToBottomRef.current = false;
+            userScrollingRef.current = true;
             setListRevealed(true);
+          }}
+          onScrollEndDrag={(e) => {
+            // No fling: the user's scroll ends here; otherwise it ends with
+            // the momentum below.
+            if (!e.nativeEvent.velocity?.y) userScrollingRef.current = false;
+          }}
+          onMomentumScrollEnd={() => {
+            userScrollingRef.current = false;
           }}
         />
 
@@ -1599,6 +1759,19 @@ const styles = StyleSheet.create({
     color: PV2.textSecondary,
     textAlign: 'center',
     paddingHorizontal: 32,
+  },
+  unavailableAction: {
+    marginTop: 18,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: PV2.border,
+  },
+  unavailableActionText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: PV2.textPrimary,
   },
   daySeparator: {
     alignSelf: 'center',

@@ -357,7 +357,8 @@ SELECT lives_ok($$ INSERT INTO public.collection_item_tags (item_id, tagged_user
 SELECT isnt(public.get_or_create_conversation('00000000-0000-4000-8000-0000f1c0000c'), NULL, 'new DMs between active collectors still work');
 RESET ROLE;
 SELECT pg_temp.logout();
-SELECT ok(to_regclass('public.conversation_group_departures') IS NULL, 'Group Messaging stays inactive');
+-- 20261205120000: the group schema exists; "inactive" is now the server switch.
+SELECT ok(NOT private.group_messaging_enabled(), 'Group Messaging stays inactive (server switch off)');
 
 SELECT * FROM finish();
 ROLLBACK;
