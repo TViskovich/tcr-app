@@ -6,8 +6,15 @@
 // Checks the server-side rule matches the app (lib/password-policy.ts): at
 // least 8 characters, at most 72 UTF-8 bytes; that a refused password
 // creates nothing and leaves the invite usable; and that eligibility,
-// single use and email matching are unchanged. Codes and passwords are never
-// printed.
+// single use and email matching are unchanged. Also checks the Terms /
+// Privacy agreement and the 18+ confirmation (lib/legal-policies.ts): refused
+// without them or with other versions / ages (nothing created, invite
+// untouched), and recorded in policy_acceptances on redemption. Codes and
+// passwords are never printed.
+//
+// While the policy documents are drafts the server refuses every sign-up
+// (policies_unpublished) unless the LOCAL stack opts in, so serve with:
+//   echo CACHECASE_LOCAL_ALLOW_DRAFT_POLICIES=1 > <env file>
 //
 // Prerequisites: local Supabase, and the functions served:
 //   supabase functions serve --env-file <local functions env>
@@ -16,6 +23,8 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
 import { createClient } from '@supabase/supabase-js';
+
+import { ageConfirmation, currentPolicyConsent } from '../../lib/legal-policies.ts';
 
 const raw = execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
 const st = JSON.parse(raw.slice(raw.indexOf('{'))) as Record<string, string>;
@@ -49,9 +58,17 @@ async function seedInvite(key: string): Promise<Invite> {
   if (error) throw new Error(`seed invite: ${error.message}`);
   return { email, username: `iv${run}${key}`, code: display(code) };
 }
+// Sends the app's current Terms / Privacy agreement and 18+ confirmation
+// unless the body sets its own policy_consent / age_confirmation (or
+// `undefined` to omit one).
 async function redeem(body: Record<string, unknown>) {
+  const payload = {
+    ...('policy_consent' in body ? {} : { policy_consent: currentPolicyConsent() }),
+    ...('age_confirmation' in body ? {} : { age_confirmation: ageConfirmation() }),
+    ...body,
+  };
   const r = await fetch(`${st.API_URL}/functions/v1/redeem-waitlist-invite`, {
-    method: 'POST', headers: { 'content-type': 'application/json', apikey: st.ANON_KEY }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'content-type': 'application/json', apikey: st.ANON_KEY }, body: JSON.stringify(payload),
   });
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Record<string, any> };
 }
@@ -84,6 +101,38 @@ async function main() {
     return p;
   };
 
+  step('0. The Terms / Privacy agreement is required and must be current');
+  const consentCases: [string, unknown, number, string][] = [
+    ['no policy_consent', undefined, 400, 'consent_required'],
+    ['policy_consent: true', true, 400, 'consent_required'],
+    ['{ accepted: true } (no versions)', { accepted: true }, 400, 'consent_required'],
+    ['blank Terms version', { ...currentPolicyConsent(), terms_version: '' }, 400, 'consent_required'],
+    ['an older Terms version', { ...currentPolicyConsent(), terms_version: '2000-01-01' }, 409, 'consent_outdated'],
+    ['an older Privacy version', { ...currentPolicyConsent(), privacy_version: '2000-01-01' }, 409, 'consent_outdated'],
+  ];
+  for (const [label, consent, status, reason] of consentCases) {
+    const r = await redeem({ code: A.code, email: A.email, username: A.username, password: pw(12), policy_consent: consent });
+    check(`${label} → ${status} ${reason}`, r.status === status && r.body.reason === reason, r);
+  }
+  // No account means no agreement row either (it references the account).
+  check('…no account was created and the invite is still unused', await untouched(A));
+
+  step('0b. The 18+ confirmation is required and explicit (an invite does not imply it)');
+  const ageCases: [string, unknown][] = [
+    ['no age_confirmation', undefined],
+    ['age_confirmation: true', true],
+    ['{ confirmed: false, minimum_age: 18 }', { confirmed: false, minimum_age: 18 }],
+    ['{ confirmed: true } (no minimum_age)', { confirmed: true }],
+    ['{ confirmed: true, minimum_age: 17 }', { confirmed: true, minimum_age: 17 }],
+    ['{ confirmed: true, minimum_age: 13 } (the old threshold)', { confirmed: true, minimum_age: 13 }],
+    ['{ confirmed: true, minimum_age: "18" } (a string)', { confirmed: true, minimum_age: '18' }],
+  ];
+  for (const [label, age] of ageCases) {
+    const r = await redeem({ code: A.code, email: A.email, username: A.username, password: pw(12), age_confirmation: age });
+    check(`${label} → 400 age_confirmation_required`, r.status === 400 && r.body.reason === 'age_confirmation_required', r);
+  }
+  check('…no account was created and the invite is still unused', await untouched(A));
+
   step('1. Too short (under 8 characters) is refused and creates nothing');
   for (const [label, password] of [['6 characters (the old minimum)', pw(6)], ['7 characters', pw(7)], ['7 multibyte characters', 'ééééééé']] as const) {
     const r = await redeem({ code: A.code, email: A.email, username: A.username, password });
@@ -114,6 +163,19 @@ async function main() {
   const { data: profA } = await admin.from('profiles').select('username').eq('id', userA?.id ?? '').maybeSingle();
   check('…with its profile and username', profA?.username === A.username, profA);
   check('…and the password signs in', !(await client().auth.signInWithPassword({ email: A.email, password: pwA })).error);
+  const { data: accA } = await admin.from('policy_acceptances')
+    .select('terms_version, privacy_version, age_confirmed_minimum, context, accepted_at').eq('user_id', userA?.id ?? '');
+  const want = currentPolicyConsent();
+  check('…and the Terms / Privacy agreement and 18+ confirmation are recorded for it, with the versions and a timestamp',
+    accA?.length === 1 && accA[0].terms_version === want.terms_version && accA[0].privacy_version === want.privacy_version
+      && accA[0].age_confirmed_minimum === 18 && accA[0].context === 'signup'
+      && Date.now() - Date.parse(accA[0].accepted_at) < 120_000, accA);
+  const signedIn = client();
+  await signedIn.auth.signInWithPassword({ email: A.email, password: pwA });
+  const { error: forge } = await signedIn.from('policy_acceptances').insert({ user_id: userA?.id, terms_version: 'x', privacy_version: 'y' });
+  check('…which the collector can\'t add to or forge from the app (insert refused)', !!forge, forge);
+  const { data: own } = await signedIn.from('policy_acceptances').select('terms_version');
+  check('…but can read', own?.length === 1, own);
   const pwC = '€'.repeat(24); // 24 characters, 72 bytes
   const okC = await redeem({ code: C.code, email: C.email, username: C.username, password: pwC });
   check('24 characters / 72 bytes (€×24) → 200 redeemed', okC.status === 200 && okC.body.result === 'redeemed', okC);
@@ -126,6 +188,8 @@ async function main() {
   step('4. Eligibility, single use and email matching are unchanged');
   const again = await redeem({ code: A.code, email: A.email, username: A.username, password: pwA });
   check('the same invite, same details → 200 already_redeemed (idempotent retry)', again.status === 200 && again.body.result === 'already_redeemed', again);
+  const { count: accAgain } = await admin.from('policy_acceptances').select('id', { count: 'exact', head: true }).eq('user_id', userA?.id ?? '');
+  check('…and the retry records no second agreement', accAgain === 1, accAgain);
   const reuse = await redeem({ code: A.code, email: B.email, username: B.username, password: pw(12) });
   check('a used invite with another email → 409 (refused)', reuse.status === 409, reuse);
   const mismatch = await redeem({ code: B.code, email: `iv${run}x@example.test`, username: `iv${run}x`, password: pw(12) });

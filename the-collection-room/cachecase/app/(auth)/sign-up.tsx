@@ -4,17 +4,22 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  View,
 } from 'react-native';
 
 import { Link, Redirect, useRouter } from 'expo-router';
 
 import { CacheCaseLogo } from '@/components/brand/cachecase-logo';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
+import { IconSymbol } from '@/components/ui/icon-symbol';
+import { type LegalDocumentId } from '@/lib/legal-documents';
+import { ageConfirmation, currentPolicyConsent, MINIMUM_AGE } from '@/lib/legal-policies';
 import { usePendingInvite } from '@/lib/pending-invite';
 import { supabase } from '@/lib/supabase';
 import { passwordProblem, PASSWORD_HINT } from '@/lib/password-policy';
@@ -34,6 +39,10 @@ const REDEEM_ERROR_COPY: Record<FailReason, string> = {
   invalid_email: 'Enter a valid email address.',
   invalid_username: 'Usernames are 3–15 letters, numbers, or underscores.',
   invalid_password: 'Use a password of at least 8 characters.',
+  consent_required: 'Agree to the Terms of Service and acknowledge the Privacy Policy to continue.',
+  consent_outdated: 'Our Terms or Privacy Policy have changed. Update CacheCase to create your account.',
+  age_confirmation_required: `Confirm that you are at least ${MINIMUM_AGE} years old to continue.`,
+  policies_unpublished: 'Account creation isn’t available yet while CacheCase’s policies are being finalized.',
   retry: 'We couldn’t create your account. Try again.',
   signup_failed: 'Something went wrong creating your account. Try again.',
 };
@@ -55,6 +64,14 @@ export default function SignUpScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeDead, setCodeDead] = useState(false);
+  // Terms / Privacy agreement — always starts unchecked. The server refuses
+  // sign-up without it (redeem-waitlist-invite, policy_consent).
+  const [agreed, setAgreed] = useState(false);
+  // 18+ confirmation — also always starts unchecked, and is separate from the
+  // agreement: an invitation doesn't imply eligibility. The server refuses
+  // sign-up without it (redeem-waitlist-invite, age_confirmation).
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const canSubmit = agreed && ageConfirmed;
 
   // No code in memory (cold deep link, or the stack was rebuilt) — the
   // invite step comes first.
@@ -79,6 +96,14 @@ export default function SignUpScreen() {
       setError(passwordIssue);
       return;
     }
+    if (!ageConfirmed) {
+      setError(REDEEM_ERROR_COPY.age_confirmation_required);
+      return;
+    }
+    if (!agreed) {
+      setError(REDEEM_ERROR_COPY.consent_required);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -87,6 +112,8 @@ export default function SignUpScreen() {
       email: normalizedEmail,
       password,
       username: trimmedUsername,
+      policyConsent: currentPolicyConsent(),
+      ageConfirmation: ageConfirmation(),
     });
 
     if (result.kind === 'failed') {
@@ -108,6 +135,13 @@ export default function SignUpScreen() {
       Alert.alert('Your account is ready', 'Sign in to continue.');
       router.replace('/(auth)/login');
     }
+  }
+
+  // The Terms / Privacy links open the bundled documents in the in-app
+  // reader (app/(auth)/policy), pushed on top of this screen — Back returns
+  // here with the form and the agreement box exactly as they were.
+  function readPolicy(document: LegalDocumentId) {
+    router.push({ pathname: '/(auth)/policy/[document]', params: { document } });
   }
 
   function enterDifferentCode() {
@@ -170,6 +204,52 @@ export default function SignUpScreen() {
           onSubmitEditing={createAccount}
         />
 
+        <Pressable
+          onPress={() => setAgeConfirmed((v) => !v)}
+          style={styles.agreementRow}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: ageConfirmed }}
+          accessibilityLabel={`I confirm I am at least ${MINIMUM_AGE} years old`}
+          hitSlop={{ top: 6, bottom: 6 }}>
+          <View style={[styles.checkbox, ageConfirmed && styles.checkboxChecked]}>
+            {ageConfirmed ? <IconSymbol name="checkmark" size={14} color="#fff" /> : null}
+          </View>
+          <Text style={styles.agreementText}>I confirm I am at least {MINIMUM_AGE} years old.</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setAgreed((v) => !v)}
+          style={styles.agreementRow}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: agreed }}
+          accessibilityLabel="I agree to the Terms of Service and acknowledge the Privacy Policy"
+          hitSlop={{ top: 6, bottom: 6 }}>
+          <View style={[styles.checkbox, agreed && styles.checkboxChecked]}>
+            {agreed ? <IconSymbol name="checkmark" size={14} color="#fff" /> : null}
+          </View>
+          <Text style={styles.agreementText}>
+            I agree to the Terms of Service and acknowledge the Privacy Policy.
+          </Text>
+        </Pressable>
+        <View style={styles.policyLinks}>
+          <Pressable
+            onPress={() => readPolicy('terms-of-service')}
+            accessibilityRole="button"
+            accessibilityHint="Opens the Terms of Service"
+            hitSlop={8}>
+            <Text style={styles.policyLink}>Terms of Service</Text>
+          </Pressable>
+          <Text style={styles.policyDot} importantForAccessibility="no" accessibilityElementsHidden>
+            ·
+          </Text>
+          <Pressable
+            onPress={() => readPolicy('privacy-policy')}
+            accessibilityRole="button"
+            accessibilityHint="Opens the Privacy Policy"
+            hitSlop={8}>
+            <Text style={styles.policyLink}>Privacy Policy</Text>
+          </Pressable>
+        </View>
+
         {error ? (
           <Text style={styles.error} accessibilityLiveRegion="polite">
             {error}
@@ -182,11 +262,14 @@ export default function SignUpScreen() {
           </TouchableOpacity>
         ) : (
           <TouchableOpacity
-            style={[styles.button, loading && styles.buttonBusy]}
+            style={[styles.button, (loading || !canSubmit) && styles.buttonBusy]}
             onPress={createAccount}
-            disabled={loading}
+            disabled={loading || !canSubmit}
             accessibilityRole="button"
-            accessibilityState={{ busy: loading }}>
+            accessibilityState={{ busy: loading, disabled: loading || !canSubmit }}
+            accessibilityHint={
+              canSubmit ? undefined : `Confirm you are at least ${MINIMUM_AGE} and agree to the Terms of Service and Privacy Policy first`
+            }>
             {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Create Account</Text>}
           </TouchableOpacity>
         )}
@@ -245,6 +328,48 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: PV2.textSecondary,
     marginTop: -6,
+  },
+  agreementRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    marginTop: 4,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: PV2.textSecondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkboxChecked: {
+    backgroundColor: PV2.actionPrimaryFill,
+    borderColor: PV2.actionPrimaryFill,
+  },
+  agreementText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+    color: PV2.textPrimary,
+  },
+  policyLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 34,
+    marginTop: -4,
+  },
+  policyLink: {
+    fontSize: 14,
+    color: PV2.link,
+    textDecorationLine: 'underline',
+  },
+  policyDot: {
+    fontSize: 14,
+    color: PV2.textTertiary,
   },
   error: {
     fontSize: 14,

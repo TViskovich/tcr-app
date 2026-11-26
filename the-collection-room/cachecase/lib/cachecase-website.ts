@@ -12,3 +12,11 @@ export const CACHECASE_WEBSITE_ORIGIN = 'https://cachecase.com';
 
 // Dashboard → How CacheCase Works.
 export const CACHECASE_FEATURES_URL = `${CACHECASE_WEBSITE_ORIGIN}/features`;
+
+// Dashboard → Legal & Policies (app/account/legal.tsx), and the Terms /
+// Privacy links on Create Account (app/(auth)/sign-up.tsx). The documents
+// live only on the website; the app links to them and never copies them.
+export const CACHECASE_PRIVACY_POLICY_URL = `${CACHECASE_WEBSITE_ORIGIN}/privacy-policy`;
+export const CACHECASE_TERMS_OF_SERVICE_URL = `${CACHECASE_WEBSITE_ORIGIN}/terms-of-service`;
+export const CACHECASE_COMMUNITY_GUIDELINES_URL = `${CACHECASE_WEBSITE_ORIGIN}/community-guidelines`;
+export const CACHECASE_CONTACT_URL = `${CACHECASE_WEBSITE_ORIGIN}/contact`;

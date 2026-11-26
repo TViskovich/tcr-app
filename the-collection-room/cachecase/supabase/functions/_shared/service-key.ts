@@ -49,7 +49,9 @@ const LOCAL_HOSTS = ['kong', 'localhost', '127.0.0.1', 'host.docker.internal'];
 
 type Env = { get(name: string): string | undefined };
 
-function isLocal(url: string | undefined): boolean {
+// Is this Supabase URL a local stack (never a hosted project)? Also used by
+// _shared/legal-policies.ts to keep its local-only test override local.
+export function isLocal(url: string | undefined): boolean {
   try {
     const host = new URL(url ?? '').hostname;
     return LOCAL_HOSTS.includes(host) || /^supabase_kong_[a-z0-9_-]+$/.test(host);

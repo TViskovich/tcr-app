@@ -10,15 +10,32 @@
 // Public by design (logged-out callers; the invite code is the credential).
 // Deploy with `supabase functions deploy redeem-waitlist-invite --no-verify-jwt`.
 //
-// Request:  POST { code, email, password, username }
+// Request:  POST { code, email, password, username,
+//                  policy_consent: { terms_version, privacy_version },
+//                  age_confirmation: { confirmed: true, minimum_age: 18 } }
 // Response: 200 { status: 'ok', result: 'redeemed' | 'already_redeemed' }
 //             → the app then signs in with signInWithPassword. No session or
 //               token is ever returned from here.
-//         | 400 { status: 'failed', reason: 'invalid_body' | 'invalid_email' | 'invalid_username' | 'invalid_password' }
+//         | 400 { status: 'failed', reason: 'invalid_body' | 'invalid_email' | 'invalid_username' | 'invalid_password'
+//                                        | 'consent_required' | 'age_confirmation_required' }
 //         | 409 { status: 'failed', reason: 'invalid' | 'expired' | 'used' | 'email_mismatch'
-//                                        | 'username_taken' | 'username_mismatch' | 'account_exists' }
+//                                        | 'username_taken' | 'username_mismatch' | 'account_exists'
+//                                        | 'consent_outdated' | 'policies_unpublished' }
 //         | 503 { status: 'failed', reason: 'retry' }   outcome unknown — safe to retry with the same input
 //         | 500 { status: 'failed', reason: 'signup_failed' }
+//
+// TERMS / PRIVACY CONSENT AND AGE: the caller must send the current Terms of
+// Service and Privacy Policy versions (_shared/legal-policies.ts) as
+// policy_consent, and confirm being at least 18 (age_confirmation — an
+// invitation does not imply eligibility; no date of birth is collected).
+// Both are checked with the other input, before the invite is looked at or
+// any account exists: missing consent → 400 consent_required, other versions
+// → 409 consent_outdated, no age confirmation → 400 age_confirmation_required.
+// While any agreed document is still a draft, sign-up is refused with 409
+// policies_unpublished (local stacks may opt in for testing). The agreement
+// and the confirmed age are recorded (public.policy_acceptances) by
+// redeem_waitlist_invite_with_consent in the SAME transaction that consumes
+// and binds the invite — an account is never bound to an invite without them.
 //
 // ORDERING / FAILURE SEMANTICS (the Auth admin API can't join a Postgres
 // transaction):
@@ -28,10 +45,11 @@
 //   2. admin.createUser({ email_confirm: true }) — the existing
 //      handle_new_user trigger still creates the profile + account number.
 //      A taken username fails inside that trigger (nothing is created).
-//   3. redeem_waitlist_invite(hash, user_id) — locks the invite row and
-//      re-checks status, expiry and the ACCOUNT's real email at commit time,
-//      then sets onboarded / onboarded_at / onboarded_user_id. Retried once
-//      on an ambiguous error.
+//   3. redeem_waitlist_invite_with_consent(hash, user_id, terms, privacy, age) —
+//      locks the invite row and re-checks status, expiry and the ACCOUNT's
+//      real email at commit time, then sets onboarded / onboarded_at /
+//      onboarded_user_id and records the agreement and age. Retried once on
+//      an ambiguous error.
 //   4. Definitive redemption failure for a user created by THIS request →
 //      admin.deleteUser (profile cascades). Ambiguous → never delete; 503 so
 //      the client retries.
@@ -52,6 +70,13 @@
 
 import { createClient, isAuthRetryableFetchError } from 'npm:@supabase/supabase-js@2';
 
+import {
+  draftPoliciesAllowed,
+  parseAgeConfirmation,
+  parsePolicyConsent,
+  policiesPublished,
+  type PolicyConsent,
+} from '../_shared/legal-policies.ts';
 import { handleCorsPreflight, jsonResponse, serviceRoleClient } from '../_shared/registry-image.ts';
 import {
   inviteCodeHash,
@@ -61,7 +86,16 @@ import {
   type InviteCheckRow,
 } from '../_shared/waitlist-invite.ts';
 
-type RedeemOutcome = 'redeemed' | 'already_redeemed' | 'invalid' | 'expired' | 'used' | 'email_mismatch' | 'no_user';
+type RedeemOutcome =
+  | 'redeemed'
+  | 'already_redeemed'
+  | 'invalid'
+  | 'expired'
+  | 'used'
+  | 'email_mismatch'
+  | 'no_user'
+  | 'consent_required'
+  | 'age_confirmation_required';
 
 function log(fields: Record<string, unknown>) {
   console.log(JSON.stringify({ fn: 'redeem-waitlist-invite', ...fields }));
@@ -129,11 +163,17 @@ async function usernameReserved(username: string): Promise<boolean | 'unknown'> 
   return data === true;
 }
 
-async function redeem(codeHash: string, userId: string): Promise<RedeemOutcome | null> {
+async function redeem(codeHash: string, userId: string, consent: PolicyConsent, minimumAge: number): Promise<RedeemOutcome | null> {
   const client = serviceRoleClient();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const { data, error } = await client.rpc('redeem_waitlist_invite', { p_code_hash: codeHash, p_user_id: userId });
+      const { data, error } = await client.rpc('redeem_waitlist_invite_with_consent', {
+        p_code_hash: codeHash,
+        p_user_id: userId,
+        p_terms_version: consent.termsVersion,
+        p_privacy_version: consent.privacyVersion,
+        p_age_confirmed_minimum: minimumAge,
+      });
       const row = (Array.isArray(data) ? data[0] : data) as { outcome: RedeemOutcome } | undefined;
       if (!error && row) return row.outcome;
       log({ outcome: 'redeem_rpc_error', attempt, db_code: error?.code ?? 'no_row' });
@@ -149,7 +189,14 @@ Deno.serve(async (req: Request) => {
   if (preflight) return preflight;
   if (req.method !== 'POST') return failed('method_not_allowed', 405);
 
-  let body: { code?: unknown; email?: unknown; password?: unknown; username?: unknown };
+  let body: {
+    code?: unknown;
+    email?: unknown;
+    password?: unknown;
+    username?: unknown;
+    policy_consent?: unknown;
+    age_confirmation?: unknown;
+  };
   try {
     body = await req.json();
   } catch {
@@ -163,6 +210,16 @@ Deno.serve(async (req: Request) => {
   if (!names) return failed('invalid_username', 400);
   if (!validPassword(body.password)) return failed('invalid_password', 400);
   const password = body.password;
+  // Terms / Privacy agreement — before the invite is checked or anything
+  // is created.
+  const consent = parsePolicyConsent(body.policy_consent);
+  if (consent === 'required') return failed('consent_required', 400);
+  if (consent === 'outdated') return failed('consent_outdated', 409);
+  // 18+ — an explicit confirmation, never inferred from the invitation.
+  const minimumAge = parseAgeConfirmation(body.age_confirmation);
+  if (minimumAge === 'required') return failed('age_confirmation_required', 400);
+  // A draft is never recorded as the agreement on a hosted project.
+  if (!policiesPublished() && !draftPoliciesAllowed(Deno.env)) return failed('policies_unpublished', 409);
   // Malformed and unknown codes are indistinguishable to the caller.
   const codeHash = await inviteCodeHash(body.code);
   if (!codeHash) return failed('invalid', 409);
@@ -187,7 +244,7 @@ Deno.serve(async (req: Request) => {
     // is bound to that exact account. Anything else stays 'used'.
     const proven = await provenExistingUser(email, password);
     if (proven === 'unknown') return failed('retry', 503);
-    if (proven !== 'wrong' && (await redeem(codeHash, proven)) === 'already_redeemed') {
+    if (proven !== 'wrong' && (await redeem(codeHash, proven, consent, minimumAge)) === 'already_redeemed') {
       log({ outcome: 'already_redeemed', created_here: false });
       return jsonResponse({ status: 'ok', result: 'already_redeemed' }, 200);
     }
@@ -245,7 +302,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // 3. Atomic consume-and-bind.
-  const outcome = await redeem(codeHash, userId);
+  const outcome = await redeem(codeHash, userId, consent, minimumAge);
   if (outcome === 'redeemed' || outcome === 'already_redeemed') {
     log({ outcome, created_here: createdHere });
     return jsonResponse({ status: 'ok', result: outcome }, 200);
@@ -262,6 +319,10 @@ Deno.serve(async (req: Request) => {
     if (deleteError) log({ outcome: 'cleanup_failed', user_id: userId, auth_status: deleteError.status });
     else log({ outcome: 'cleanup_deleted_user' });
   }
-  const reason = outcome === 'no_user' ? 'signup_failed' : outcome;
+  // consent_required / age_confirmation_required here would mean the RPC
+  // disagrees with the checks above (never expected) — reported as a plain
+  // failure, the account removed.
+  const reason =
+    outcome === 'no_user' || outcome === 'consent_required' || outcome === 'age_confirmation_required' ? 'signup_failed' : outcome;
   return failed(reason, reason === 'signup_failed' ? 500 : 409);
 });

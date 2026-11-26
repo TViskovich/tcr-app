@@ -1,0 +1,210 @@
+/// <reference types="node" />
+// Unit tests for the bundled legal documents (lib/legal-documents) and the
+// in-app policy reader. Run: node --test lib/legal-documents/legal-documents.test.ts
+//
+// That the bundled text matches the published cachecase.com pages word for
+// word is checked against the live site by
+//   node scripts/legal/check-published-policies.ts
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  CACHECASE_COMMUNITY_GUIDELINES_URL,
+  CACHECASE_PRIVACY_POLICY_URL,
+  CACHECASE_TERMS_OF_SERVICE_URL,
+} from '../cachecase-website.ts';
+import { POLICY_VERSIONS } from '../legal-policies.ts';
+import {
+  COMMUNITY_GUIDELINES,
+  documentPlaceholders,
+  documentText,
+  LEGAL_DOCUMENTS,
+  legalDocument,
+  PRIVACY_POLICY,
+  TERMS_OF_SERVICE,
+} from './index.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const src = (p: string) => readFileSync(join(ROOT, p), 'utf8');
+const words = (d: typeof PRIVACY_POLICY) => documentText(d).join(' ').split(/\s+/).filter(Boolean).length;
+const headings = (d: typeof PRIVACY_POLICY) => d.blocks.filter((b) => b.kind === 'heading').map((b) => b.text);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// ── Completeness ───────────────────────────────────────────────────────────
+// Word counts of the source documents (the revised review drafts:
+// *_Revised_FOR_REVIEW.pdf). A change here means the bundled text changed: replace
+// the whole document from its new source and update these together.
+test('each document is complete: the source word count, nothing truncated', () => {
+  assert.equal(words(PRIVACY_POLICY), 1237, 'Privacy Policy');
+  assert.equal(words(TERMS_OF_SERVICE), 2036, 'Terms of Service');
+  assert.equal(words(COMMUNITY_GUIDELINES), 1619, 'Community Guidelines');
+});
+
+test('every numbered section is present, in order', () => {
+  const numbered = (d: typeof PRIVACY_POLICY) => headings(d).filter((h) => /^\d+\. /.test(h)).map((h) => Number(h.split('.')[0]));
+  const seq = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  assert.deepEqual(numbered(PRIVACY_POLICY), seq(12));
+  assert.deepEqual(numbered(TERMS_OF_SERVICE), seq(18));
+  assert.deepEqual(numbered(COMMUNITY_GUIDELINES), seq(17));
+});
+
+test('each document starts and ends with its source text', () => {
+  const first = (d: typeof PRIVACY_POLICY) => documentText(d)[0];
+  const last = (d: typeof PRIVACY_POLICY) => documentText(d).at(-1);
+  assert.equal(first(PRIVACY_POLICY), 'CacheCase Privacy Policy');
+  assert.equal(last(PRIVACY_POLICY), 'Support: https://cachecase.com/contact');
+  assert.equal(first(TERMS_OF_SERVICE), 'CacheCase Terms of Service');
+  assert.match(last(TERMS_OF_SERVICE)!, /^By creating a CacheCase account and accepting these Terms/);
+  assert.equal(first(COMMUNITY_GUIDELINES), 'CacheCase Community Guidelines');
+  assert.match(last(COMMUNITY_GUIDELINES)!, /without harassment, fraud, or abuse\.$/);
+});
+
+test('no block is empty', () => {
+  for (const d of Object.values(LEGAL_DOCUMENTS)) {
+    for (const b of d.blocks) {
+      if (b.kind === 'list') assert.ok(b.items.length > 0 && b.items.every((i) => i.trim()), `${d.id}: empty list item`);
+      else assert.ok(b.text.trim(), `${d.id}: empty ${b.kind}`);
+    }
+  }
+});
+
+// ── Versions and publication status ────────────────────────────────────────
+test('the consent versions are the bundled documents’ versions', () => {
+  assert.equal(POLICY_VERSIONS.privacyPolicy, PRIVACY_POLICY.version);
+  assert.equal(POLICY_VERSIONS.termsOfService, TERMS_OF_SERVICE.version);
+});
+
+test('a published document has a real Effective Date that is its version, and no placeholders', () => {
+  for (const d of Object.values(LEGAL_DOCUMENTS).filter((x) => x.status === 'published')) {
+    assert.deepEqual(documentPlaceholders(d), [], `${d.id} still has placeholders`);
+    const m = /^Effective Date: (\w+) (\d{1,2}), (\d{4})$/.exec(d.dateLines[0] ?? '');
+    assert.ok(m, `${d.id}: no Effective Date line`);
+    const iso = `${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    assert.equal(d.version, iso, `${d.id}: version must be its Effective Date`);
+  }
+});
+
+test('the revised Privacy Policy keeps its source date line but is not treated as published under it', () => {
+  // The review draft still reads "Effective Date: November 11, 2026" — the
+  // date of the earlier published version. The revision changes eligibility
+  // (18+), contacts and the Registry wording, so that date is not assumed to
+  // be its effective date: it stays a draft until a date is approved.
+  assert.deepEqual(PRIVACY_POLICY.dateLines, ['Effective Date: November 11, 2026']);
+  assert.equal(PRIVACY_POLICY.status, 'draft');
+  assert.equal(PRIVACY_POLICY.version, 'draft');
+});
+
+test('a document with placeholders is marked draft (never presented as final)', () => {
+  for (const d of Object.values(LEGAL_DOCUMENTS)) {
+    if (documentPlaceholders(d).length > 0) {
+      assert.equal(d.status, 'draft', `${d.id} has placeholders but is marked ${d.status}`);
+      assert.equal(d.version, 'draft', `${d.id} is a draft but has a dated version`);
+    }
+  }
+});
+
+test('the drafts’ outstanding placeholders are exactly the known ones', () => {
+  assert.deepEqual(documentPlaceholders(TERMS_OF_SERVICE), ['To be assigned upon publication']);
+  assert.deepEqual(documentPlaceholders(COMMUNITY_GUIDELINES), ['To be assigned upon publication']);
+  assert.deepEqual(documentPlaceholders(PRIVACY_POLICY), []);
+});
+
+test('placeholder detection catches every drafting form used so far', () => {
+  const doc = (line: string) => ({ ...TERMS_OF_SERVICE, dateLines: [line], blocks: [] });
+  for (const line of ['Effective Date: [DATE OF PUBLICATION]', 'Operated by: [LEGAL ENTITY NAME]', '[LEGAL REVIEW REQUIRED]',
+    '[LEGAL REVIEW: confirm X]', 'Effective Date: To be assigned upon publication']) {
+    assert.ok(documentPlaceholders(doc(line)).length === 1, line);
+  }
+  assert.deepEqual(documentPlaceholders(doc('Effective Date: November 11, 2026')), []);
+});
+
+test('confirmed policy decisions are reflected in all three documents', () => {
+  const text = (d: typeof PRIVACY_POLICY) => documentText(d).join('\n');
+  // 18+ eligibility.
+  assert.match(text(TERMS_OF_SERVICE), /You must be at least 18 years old to create an account or use CacheCase\. This eligibility requirement applies even if you receive an invitation\./);
+  assert.match(text(PRIVACY_POLICY), /CacheCase is intended for users age 18 and older and is not directed toward minors\./);
+  assert.doesNotMatch(text(PRIVACY_POLICY), /under 13/);
+  assert.doesNotMatch(text(TERMS_OF_SERVICE), /Proposed launch policy/);
+  // Child-safety protections are kept.
+  assert.match(text(TERMS_OF_SERVICE), /8\. Child Safety and Serious Violations/);
+  assert.match(text(COMMUNITY_GUIDELINES), /CacheCase has zero tolerance for child sexual exploitation and abuse\./);
+  // Operators: the two named individuals, consistently; no invented entity.
+  for (const d of [PRIVACY_POLICY, TERMS_OF_SERVICE]) assert.match(text(d), /Emilio Gonzales and Thomas Viskovich/);
+  assert.doesNotMatch(Object.values(LEGAL_DOCUMENTS).map(text).join('\n'), /\bLLC\b|\bInc\.|\[LEGAL (ENTITY )?NAME/);
+  // One public contact address everywhere.
+  for (const d of Object.values(LEGAL_DOCUMENTS)) {
+    const emails = [...new Set(text(d).match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [])];
+    assert.deepEqual(emails, ['info@cachecase.com'], d.id);
+  }
+  // Registry is not described as currently available.
+  for (const line of documentText(PRIVACY_POLICY).filter((l) => /registry/i.test(l))) {
+    assert.match(line, /if and when registry functionality is (made )?available/, line);
+  }
+});
+
+// Release gates, reported as TODO until the documents are finalized.
+test('the Privacy Policy revision is published (approved Effective Date)',
+  { todo: 'approve and publish the revised Privacy Policy, then set its version to the approved Effective Date' }, () => {
+    assert.equal(PRIVACY_POLICY.status, 'published');
+  });
+test('the Terms of Service is published (dated, no placeholders)',
+  { todo: 'finalize and publish the Terms, then replace the bundled copy and set its version' }, () => {
+    assert.equal(TERMS_OF_SERVICE.status, 'published');
+  });
+test('the Community Guidelines are published (dated, no placeholders)',
+  { todo: 'finalize and publish the Guidelines, then replace the bundled copy and set its version' }, () => {
+    assert.equal(COMMUNITY_GUIDELINES.status, 'published');
+  });
+
+// ── Lookup and public URLs ─────────────────────────────────────────────────
+test('documents are looked up only by their own ids', () => {
+  assert.equal(legalDocument('privacy-policy'), PRIVACY_POLICY);
+  assert.equal(legalDocument(['terms-of-service']), TERMS_OF_SERVICE);
+  assert.equal(legalDocument('community-guidelines'), COMMUNITY_GUIDELINES);
+  for (const bad of [undefined, '', 'contact', 'toString', '__proto__', 'constructor', '../privacy-policy']) {
+    assert.equal(legalDocument(bad), null, String(bad));
+  }
+});
+
+test('each document keeps its public cachecase.com URL (App Store Connect, sharing)', () => {
+  assert.equal(PRIVACY_POLICY.url, CACHECASE_PRIVACY_POLICY_URL);
+  assert.equal(TERMS_OF_SERVICE.url, CACHECASE_TERMS_OF_SERVICE_URL);
+  assert.equal(COMMUNITY_GUIDELINES.url, CACHECASE_COMMUNITY_GUIDELINES_URL);
+});
+
+// ── Reader (works offline: bundled text, no network) ───────────────────────
+test('the reader renders bundled text only — no fetching, no web view', () => {
+  const reader = src('components/legal/policy-reader.tsx');
+  assert.doesNotMatch(reader, /fetch\(|WebBrowser|WebView|openWebPage|Linking|supabase/);
+  for (const kind of ['heading', 'subheading', 'list', 'paragraph']) assert.match(reader, new RegExp(`case '${kind}':`));
+  assert.match(reader, /<ScrollView/);
+  // The list bullet is decorative: hidden from VoiceOver, scales with the text.
+  assert.match(reader, /<Text style=\{styles\.bullet\} accessibilityElementsHidden importantForAccessibility="no">/);
+  assert.doesNotMatch(reader, /numberOfLines=\{(?!1\})/, 'no document text is clipped to a line count');
+  // Dynamic Type: body text and list items are never capped; only titles and
+  // headings stop at 2× (so the largest sizes don't break words mid-letter).
+  assert.doesNotMatch(reader, /allowFontScaling=\{false\}/);
+  assert.match(reader, /const HEADING_MAX_SCALE = 2;/);
+  const capped = reader.match(/<Text style=\{styles\.(\w+)\}[^>]*maxFontSizeMultiplier/g)?.map((m) => /styles\.(\w+)/.exec(m)![1]).sort();
+  assert.deepEqual(capped, ['headerTitle', 'heading', 'subheading', 'title']);
+  for (const body of ['paragraph', 'listText']) {
+    assert.doesNotMatch(reader, new RegExp(`styles\\.${body}[^>]*maxFontSizeMultiplier`), `${body} must scale freely`);
+  }
+  assert.match(reader, /style=\{styles\.heading\} maxFontSizeMultiplier=\{HEADING_MAX_SCALE\} accessibilityRole="header"/);
+  assert.match(reader, /edges=\{\['top'\]\}/);
+  // Re-laid out when the system text size changes while the reader is open.
+  assert.match(reader, /const \{ fontScale \} = useWindowDimensions\(\);/);
+  assert.match(reader, /<SafeAreaView key=\{fontScale\}/);
+  assert.match(reader, /insets\.bottom/);
+});
+
+test('both reader routes use the shared reader with the right back destination', () => {
+  const authRoute = src('app/(auth)/policy/[document].tsx');
+  const accountRoute = src('app/account/policy/[document].tsx');
+  assert.match(authRoute, /<PolicyReader document=\{legalDocument\(document\)\} fallbackHref="\/\(auth\)\/login" \/>/);
+  assert.match(accountRoute, /<PolicyReader document=\{legalDocument\(document\)\} fallbackHref="\/account\/legal" reserveTabBar \/>/);
+  assert.match(src('app/_layout.tsx'), /<Stack\.Screen name="account\/policy\/\[document\]" options=\{\{ headerShown: false \}\} \/>/);
+});

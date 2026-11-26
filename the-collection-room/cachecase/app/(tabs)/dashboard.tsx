@@ -332,6 +332,23 @@ export default function DashboardScreen() {
         {!supportConfigured && (
           <Text style={styles.sectionNote}>Support contact details are being finalized and will appear here.</Text>
         )}
+        <View style={styles.card}>
+          <Pressable
+            onPress={() => router.push('/account/legal')}
+            style={({ pressed }) => [styles.navRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Legal & Policies"
+            accessibilityHint="Privacy Policy, Terms of Service, Community Guidelines and contact">
+            <View style={styles.iconTile}>
+              <IconSymbol name="doc.text" size={16} color={DASH.gold} />
+            </View>
+            <View style={styles.navRowText}>
+              <Text style={styles.navRowTitle}>Legal & Policies</Text>
+              <Text style={styles.navRowDetail}>Privacy, Terms and Community Guidelines</Text>
+            </View>
+            <IconSymbol name="chevron.right" size={13} color={DASH.textTertiary} />
+          </Pressable>
+        </View>
 
         {/* ── Account & Security ── */}
         <SectionHeader icon="person.fill" title="Account & Security" />

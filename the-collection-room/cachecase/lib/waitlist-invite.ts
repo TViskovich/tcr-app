@@ -1,5 +1,6 @@
 import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 
+import { type AgeConfirmation, type PolicyConsent } from '@/lib/legal-policies';
 import { supabase } from '@/lib/supabase';
 
 // Client for the public invite endpoints (Phase 2B). The waitlist table is
@@ -28,6 +29,10 @@ export type RedeemResult =
         | 'invalid_email'
         | 'invalid_username'
         | 'invalid_password'
+        | 'consent_required'
+        | 'consent_outdated'
+        | 'age_confirmation_required'
+        | 'policies_unpublished'
         | 'retry'
         | 'signup_failed';
     };
@@ -80,17 +85,31 @@ const REDEEM_REASONS = new Set([
   'invalid_email',
   'invalid_username',
   'invalid_password',
+  'consent_required',
+  'consent_outdated',
+  'age_confirmation_required',
+  'policies_unpublished',
   'retry',
   'signup_failed',
 ]);
 
+// `policyConsent` is the Terms / Privacy agreement and `ageConfirmation` the
+// 18+ confirmation from the sign-up screen (lib/legal-policies.ts). The
+// server refuses the request without either.
 export async function redeemInvite(args: {
   code: string;
   email: string;
   password: string;
   username: string;
+  policyConsent: PolicyConsent;
+  ageConfirmation: AgeConfirmation;
 }): Promise<RedeemResult> {
-  const res = await invoke<{ status?: string; reason?: string }>('redeem-waitlist-invite', args);
+  const { policyConsent, ageConfirmation, ...rest } = args;
+  const res = await invoke<{ status?: string; reason?: string }>('redeem-waitlist-invite', {
+    ...rest,
+    policy_consent: policyConsent,
+    age_confirmation: ageConfirmation,
+  });
   if (res?.status === 'ok') return { kind: 'ok' };
   const reason = res?.reason && REDEEM_REASONS.has(res.reason) ? res.reason : 'retry';
   return { kind: 'failed', reason: reason as Extract<RedeemResult, { kind: 'failed' }>['reason'] };

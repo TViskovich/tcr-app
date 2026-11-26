@@ -80,6 +80,9 @@ const MAPPING = {
   'pencil': 'edit',
   // Collector tagging: the Tag action on Item / Collection Detail.
   'tag': 'local-offer',
+  // Legal & Policies (Dashboard row and app/account/legal.tsx).
+  'doc.text': 'description',
+  'lock.fill': 'lock',
 } as IconMapping;
 
 /**
