@@ -17,7 +17,13 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { documentPlaceholders, LEGAL_DOCUMENTS, PRIVACY_POLICY, TERMS_OF_SERVICE } from '../../lib/legal-documents/index.ts';
+import {
+  COMMUNITY_GUIDELINES,
+  documentPlaceholders,
+  LEGAL_DOCUMENTS,
+  PRIVACY_POLICY,
+  TERMS_OF_SERVICE,
+} from '../../lib/legal-documents/index.ts';
 import { MINIMUM_AGE, POLICY_VERSIONS } from '../../lib/legal-policies.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -40,6 +46,9 @@ if (POLICY_VERSIONS.termsOfService !== TERMS_OF_SERVICE.version) {
 if (POLICY_VERSIONS.privacyPolicy !== PRIVACY_POLICY.version) {
   problems.push(`app consent Privacy version '${POLICY_VERSIONS.privacyPolicy}' ≠ bundled '${PRIVACY_POLICY.version}'`);
 }
+if (POLICY_VERSIONS.communityGuidelines !== COMMUNITY_GUIDELINES.version) {
+  problems.push(`app consent Guidelines version '${POLICY_VERSIONS.communityGuidelines}' ≠ bundled '${COMMUNITY_GUIDELINES.version}'`);
+}
 
 // The server module imports Deno-only code, so its constants are read as text.
 const server = readFileSync(join(ROOT, 'supabase/functions/_shared/legal-policies.ts'), 'utf8');
@@ -50,6 +59,9 @@ if (serverValue('termsOfService') !== POLICY_VERSIONS.termsOfService) {
 if (serverValue('privacyPolicy') !== POLICY_VERSIONS.privacyPolicy) {
   problems.push(`server Privacy version '${serverValue('privacyPolicy')}' ≠ app '${POLICY_VERSIONS.privacyPolicy}'`);
 }
+if (serverValue('communityGuidelines') !== POLICY_VERSIONS.communityGuidelines) {
+  problems.push(`server Guidelines version '${serverValue('communityGuidelines')}' ≠ app '${POLICY_VERSIONS.communityGuidelines}'`);
+}
 if (!new RegExp(`export const MINIMUM_AGE = ${MINIMUM_AGE};`).test(server)) problems.push(`server minimum age ≠ app ${MINIMUM_AGE}`);
 
 if (problems.length) {
@@ -57,6 +69,9 @@ if (problems.length) {
   for (const p of problems) console.log(`  ✗ ${p}`);
   process.exitCode = 1;
 } else {
-  console.log(`READY: all three documents published; consent versions Terms ${POLICY_VERSIONS.termsOfService}, Privacy ${POLICY_VERSIONS.privacyPolicy}; minimum age ${MINIMUM_AGE}; app and server agree.`);
+  console.log(`READY: all three documents published; consent versions Terms ${POLICY_VERSIONS.termsOfService}, Privacy ${POLICY_VERSIONS.privacyPolicy}, Guidelines ${POLICY_VERSIONS.communityGuidelines}; minimum age ${MINIMUM_AGE}; app and server agree.`);
   console.log('Next: node scripts/legal/check-published-policies.ts (the live website must match too).');
+  console.log('Activation SQL for the existing-account requirement (run only after publication):');
+  console.log(`  INSERT INTO private.policy_requirements (terms_version, privacy_version, guidelines_version, minimum_age, effective_at)`);
+  console.log(`  VALUES ('${POLICY_VERSIONS.termsOfService}', '${POLICY_VERSIONS.privacyPolicy}', '${POLICY_VERSIONS.communityGuidelines}', ${MINIMUM_AGE}, now());`);
 }

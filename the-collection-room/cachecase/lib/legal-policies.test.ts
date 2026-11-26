@@ -61,7 +61,7 @@ test('Legal & Policies is reachable from the Dashboard and registered in the nav
 test('the agreement starts unchecked and is an accessible checkbox', () => {
   assert.match(signUp, /const \[agreed, setAgreed\] = useState\(false\);/);
   assert.match(signUp, /accessibilityRole="checkbox"\s*accessibilityState=\{\{ checked: agreed \}\}/);
-  assert.match(signUp, /I agree to the Terms of Service and acknowledge the Privacy Policy\./);
+  assert.match(signUp, /I agree to the Terms of Service and Community Guidelines and acknowledge the Privacy Policy\./);
 });
 
 test('the 18+ confirmation is its own unchecked, accessible checkbox', () => {
@@ -106,13 +106,21 @@ test('the sign-up request carries the agreed versions and the age confirmation, 
   assert.deepEqual(currentPolicyConsent(), {
     terms_version: POLICY_VERSIONS.termsOfService,
     privacy_version: POLICY_VERSIONS.privacyPolicy,
+    guidelines_version: POLICY_VERSIONS.communityGuidelines,
   });
+});
+
+test('all three documents can be read from the sign-up screen', () => {
+  for (const id of ['terms-of-service', 'privacy-policy', 'community-guidelines']) {
+    assert.match(signUp, new RegExp(`onPress=\\{\\(\\) => readPolicy\\('${id}'\\)\\}`), id);
+  }
 });
 
 // ── Versions ───────────────────────────────────────────────────────────────
 test('the app and redeem-waitlist-invite require the same versions and minimum age', () => {
   assert.match(serverVersions, new RegExp(`termsOfService: '${POLICY_VERSIONS.termsOfService}'`));
   assert.match(serverVersions, new RegExp(`privacyPolicy: '${POLICY_VERSIONS.privacyPolicy}'`));
+  assert.match(serverVersions, new RegExp(`communityGuidelines: '${POLICY_VERSIONS.communityGuidelines}'`));
   assert.match(serverVersions, new RegExp(`export const MINIMUM_AGE = ${MINIMUM_AGE};`));
 });
 
@@ -127,4 +135,5 @@ test('the agreed documents have approved Effective Dates (YYYY-MM-DD), not "draf
   { todo: 'set both once the revised Terms and Privacy Policy are approved and published' }, () => {
     assert.match(POLICY_VERSIONS.termsOfService, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(POLICY_VERSIONS.privacyPolicy, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(POLICY_VERSIONS.communityGuidelines, /^\d{4}-\d{2}-\d{2}$/);
   });

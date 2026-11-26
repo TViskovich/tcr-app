@@ -39,7 +39,7 @@ const REDEEM_ERROR_COPY: Record<FailReason, string> = {
   invalid_email: 'Enter a valid email address.',
   invalid_username: 'Usernames are 3–15 letters, numbers, or underscores.',
   invalid_password: 'Use a password of at least 8 characters.',
-  consent_required: 'Agree to the Terms of Service and acknowledge the Privacy Policy to continue.',
+  consent_required: 'Agree to the Terms of Service and Community Guidelines and acknowledge the Privacy Policy to continue.',
   consent_outdated: 'Our Terms or Privacy Policy have changed. Update CacheCase to create your account.',
   age_confirmation_required: `Confirm that you are at least ${MINIMUM_AGE} years old to continue.`,
   policies_unpublished: 'Account creation isn’t available yet while CacheCase’s policies are being finalized.',
@@ -221,13 +221,13 @@ export default function SignUpScreen() {
           style={styles.agreementRow}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: agreed }}
-          accessibilityLabel="I agree to the Terms of Service and acknowledge the Privacy Policy"
+          accessibilityLabel="I agree to the Terms of Service and Community Guidelines and acknowledge the Privacy Policy"
           hitSlop={{ top: 6, bottom: 6 }}>
           <View style={[styles.checkbox, agreed && styles.checkboxChecked]}>
             {agreed ? <IconSymbol name="checkmark" size={14} color="#fff" /> : null}
           </View>
           <Text style={styles.agreementText}>
-            I agree to the Terms of Service and acknowledge the Privacy Policy.
+            I agree to the Terms of Service and Community Guidelines and acknowledge the Privacy Policy.
           </Text>
         </Pressable>
         <View style={styles.policyLinks}>
@@ -247,6 +247,16 @@ export default function SignUpScreen() {
             accessibilityHint="Opens the Privacy Policy"
             hitSlop={8}>
             <Text style={styles.policyLink}>Privacy Policy</Text>
+          </Pressable>
+          <Text style={styles.policyDot} importantForAccessibility="no" accessibilityElementsHidden>
+            ·
+          </Text>
+          <Pressable
+            onPress={() => readPolicy('community-guidelines')}
+            accessibilityRole="button"
+            accessibilityHint="Opens the Community Guidelines"
+            hitSlop={8}>
+            <Text style={styles.policyLink}>Community Guidelines</Text>
           </Pressable>
         </View>
 
@@ -357,6 +367,7 @@ const styles = StyleSheet.create({
   },
   policyLinks: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginLeft: 34,

@@ -1,6 +1,8 @@
-// What a new collector agrees to and confirms on Create Account
-// (app/(auth)/sign-up.tsx): the Terms of Service and Privacy Policy versions
-// shown in the app, and that they are at least MINIMUM_AGE years old.
+// What a collector agrees to and confirms — on Create Account
+// (app/(auth)/sign-up.tsx), and for an existing account when updated
+// policies take effect (app/account/acknowledge.tsx): the Terms of Service,
+// Privacy Policy and Community Guidelines versions shown in the app, and that
+// they are at least MINIMUM_AGE years old.
 //
 // Both are sent with the sign-up request. redeem-waitlist-invite refuses a
 // request without them, or with versions other than its own
@@ -25,6 +27,8 @@ export const POLICY_VERSIONS = {
   // Revised review draft — materially changed since the November 11, 2026
   // publication; its new effective date hasn't been approved.
   privacyPolicy: 'draft',
+  // Revised review draft — Effective Date "To be assigned upon publication".
+  communityGuidelines: 'draft',
 } as const;
 
 // CacheCase is for people 18 and older (Terms section 2, Privacy Policy
@@ -32,10 +36,14 @@ export const POLICY_VERSIONS = {
 export const MINIMUM_AGE = 18;
 
 // Exactly what the sign-up request carries as `policy_consent`.
-export type PolicyConsent = { terms_version: string; privacy_version: string };
+export type PolicyConsent = { terms_version: string; privacy_version: string; guidelines_version: string };
 
 export function currentPolicyConsent(): PolicyConsent {
-  return { terms_version: POLICY_VERSIONS.termsOfService, privacy_version: POLICY_VERSIONS.privacyPolicy };
+  return {
+    terms_version: POLICY_VERSIONS.termsOfService,
+    privacy_version: POLICY_VERSIONS.privacyPolicy,
+    guidelines_version: POLICY_VERSIONS.communityGuidelines,
+  };
 }
 
 // Exactly what the sign-up request carries as `age_confirmation`.

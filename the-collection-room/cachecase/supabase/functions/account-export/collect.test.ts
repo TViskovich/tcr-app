@@ -2,7 +2,7 @@
 // Run: deno test --no-lock supabase/functions/account-export/collect.test.ts
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 
-import { accountMetadata, collectData, dmPhotoName, EXPORTED_NOTIFICATION_TYPES, hiddenAccounts, imageRef } from './collect.ts';
+import { accountMetadata, collectData, dmPhotoName, EXPORTED_NOTIFICATION_TYPES, hiddenAccounts, imageRef, README } from './collect.ts';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -136,6 +136,14 @@ function fakeClient(opts: { lifecycle?: Lifecycle; visibility?: 'ok' | 'error'; 
     conversations: [{ id: 'c1', created_at: '2026-01-08T00:00:00Z', last_message_at: '2026-01-09T00:00:00Z' }],
     conversation_participants: [{ conversation_id: 'c1', user_id: U }, { conversation_id: 'c1', user_id: O }],
     messages: [{ id: 'm1', conversation_id: 'c1', sender_id: U, body: 'hi', created_at: '2026-01-08T00:00:00Z' }],
+    policy_acceptances: [
+      { id: 'pa-1', user_id: U, terms_version: '2027-01-01', privacy_version: '2027-01-01', guidelines_version: '2027-01-01',
+        age_confirmed_minimum: 18, context: 'signup', accepted_at: '2026-01-10T00:00:00Z' },
+      { id: 'pa-2', user_id: U, terms_version: '2027-06-01', privacy_version: '2027-01-01', guidelines_version: '2027-01-01',
+        age_confirmed_minimum: 18, context: 'acknowledgment', accepted_at: '2026-01-11T00:00:00Z' },
+      { id: 'pa-other', user_id: O, terms_version: 'OTHER_TERMS', privacy_version: 'x', guidelines_version: 'x',
+        age_confirmed_minimum: 18, context: 'signup', accepted_at: '2026-01-12T00:00:00Z' },
+    ],
   };
   const lifecycleError: Record<string, { code: string; message: string } | null> = {
     ok: null, no_data: null,
@@ -275,4 +283,38 @@ Deno.test('notifications: an allow-list of released types; unreleased and unknow
     assert(!t['notifications/notifications.json'].includes(leak), leak);
   }
   assertEquals(r.counts.notifications, 3);
+});
+
+
+// ── Policy agreements (account/policy_acceptances.json) ─────────────────
+Deno.test('policy agreements: only this account\'s, with versions, context, confirmed age and time — no ids', async () => {
+  const { r, t } = await run({});
+  const rows = JSON.parse(t['account/policy_acceptances.json']);
+  assertEquals(rows, [
+    { accepted_at: '2026-01-10T00:00:00Z', context: 'signup', terms_of_service_version: '2027-01-01',
+      privacy_policy_version: '2027-01-01', community_guidelines_version: '2027-01-01', confirmed_minimum_age: 18 },
+    { accepted_at: '2026-01-11T00:00:00Z', context: 'acknowledgment', terms_of_service_version: '2027-06-01',
+      privacy_policy_version: '2027-01-01', community_guidelines_version: '2027-01-01', confirmed_minimum_age: 18 },
+  ]);
+  assertEquals(r.counts.policy_acceptances, 2);
+  const text = t['account/policy_acceptances.json'];
+  for (const leak of ['pa-1', 'pa-2', 'pa-other', 'OTHER_TERMS', U, O, 'user_id', '"id"']) {
+    assertEquals(text.includes(leak), false, `must not contain ${leak}`);
+  }
+});
+
+Deno.test('policy agreements: an account with none gets an empty list (and a zero count)', async () => {
+  const fake = fakeClient({});
+  const r = await collectData({ ...(fake.client as Record<string, unknown>),
+    from: (table: string) => (fake.client as { from: (t: string) => unknown }).from(table === 'policy_acceptances' ? '__none__' : table),
+  } as never, U, []);
+  const file = r.files.find((f) => f.name === 'account/policy_acceptances.json');
+  assertEquals(JSON.parse(new TextDecoder().decode(file!.bytes)), []);
+  assertEquals(r.counts.policy_acceptances, 0);
+});
+
+Deno.test('the README documents the policy agreements file', () => {
+  const readme = README('2026-01-01T00:00:00Z');
+  assertEquals(readme.includes('account/policy_acceptances.json'), true);
+  assertEquals(/No date of\s+birth is collected/.test(readme), true);
 });

@@ -1,10 +1,12 @@
 -- pgTAP test for 20261205110000_signup_policy_consent.sql (Terms of Service /
--- Privacy Policy agreement and 18+ age confirmation recorded at sign-up).
+-- Privacy Policy agreement and 18+ age confirmation recorded at sign-up), as
+-- extended by 20261205113000_policy_acknowledgment.sql (Community Guidelines
+-- version; see also policy_acknowledgment.test.sql).
 -- Run against the LOCAL database only:  supabase test db
 -- Everything happens inside one transaction that is rolled back.
 
 BEGIN;
-SELECT plan(42);
+SELECT plan(44);
 
 -- ── Helpers ─────────────────────────────────────────────────────────────
 CREATE FUNCTION pg_temp.login(p_user uuid) RETURNS void LANGUAGE plpgsql AS $$
@@ -16,8 +18,8 @@ $$;
 GRANT EXECUTE ON FUNCTION pg_temp.login(uuid) TO authenticated;
 
 CREATE FUNCTION pg_temp.h(p text) RETURNS text LANGUAGE sql AS $$ SELECT encode(sha256(convert_to(p, 'UTF8')), 'hex') $$;
-CREATE FUNCTION pg_temp.redeem(p_code text, p_user uuid, p_terms text, p_privacy text, p_age integer DEFAULT 18) RETURNS text LANGUAGE sql AS $$
-  SELECT outcome FROM public.redeem_waitlist_invite_with_consent(pg_temp.h(p_code), p_user, p_terms, p_privacy, p_age)
+CREATE FUNCTION pg_temp.redeem(p_code text, p_user uuid, p_terms text, p_privacy text, p_age integer DEFAULT 18, p_guidelines text DEFAULT 'cg-v1') RETURNS text LANGUAGE sql AS $$
+  SELECT outcome FROM public.redeem_waitlist_invite_with_consent(pg_temp.h(p_code), p_user, p_terms, p_privacy, p_guidelines, p_age)
 $$;
 CREATE FUNCTION pg_temp.accepted(p_user uuid) RETURNS int LANGUAGE sql AS $$
   SELECT count(*)::int FROM public.policy_acceptances WHERE user_id = p_user
@@ -42,17 +44,17 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.policy_accept
 SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.policy_acceptances'::regclass AND tgname = 'policy_acceptances_immutable'),
   'carries the immutability trigger');
 SELECT ok((SELECT prosecdef AND proconfig = ARRAY['search_path=""'] FROM pg_proc
-            WHERE oid = 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,integer)'::regprocedure),
+            WHERE oid = 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,text,integer)'::regprocedure),
   'redeem_waitlist_invite_with_consent is SECURITY DEFINER with an empty search_path');
-SELECT ok(NOT has_function_privilege('anon', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,integer)', 'EXECUTE')
-      AND NOT has_function_privilege('authenticated', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,integer)', 'EXECUTE')
-      AND has_function_privilege('service_role', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,integer)', 'EXECUTE'),
+SELECT ok(NOT has_function_privilege('anon', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,text,integer)', 'EXECUTE')
+      AND NOT has_function_privilege('authenticated', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,text,integer)', 'EXECUTE')
+      AND has_function_privilege('service_role', 'public.redeem_waitlist_invite_with_consent(text,uuid,text,text,text,integer)', 'EXECUTE'),
   'only the service role can redeem with consent');
 SELECT is((SELECT count(*)::int FROM pg_proc WHERE proname = 'redeem_waitlist_invite_with_consent'), 1,
   'exactly one redeem-with-consent function (no overload without the age argument)');
 SELECT col_not_null('public', 'policy_acceptances', 'age_confirmed_minimum', 'the confirmed minimum age is always recorded');
-SELECT throws_ok($$ INSERT INTO public.policy_acceptances (user_id, terms_version, privacy_version, age_confirmed_minimum)
-                    VALUES (gen_random_uuid(), 'x', 'y', 17) $$,
+SELECT throws_ok($$ INSERT INTO public.policy_acceptances (user_id, terms_version, privacy_version, guidelines_version, age_confirmed_minimum)
+                    VALUES (gen_random_uuid(), 'x', 'y', 'z', 17) $$,
   '23514', NULL, 'the table itself refuses an age under 18');
 SELECT ok(NOT has_function_privilege('anon', 'public.redeem_waitlist_invite(text,uuid)', 'EXECUTE')
       AND NOT has_function_privilege('authenticated', 'public.redeem_waitlist_invite(text,uuid)', 'EXECUTE')
@@ -74,6 +76,8 @@ SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', NUL
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', '2026-11-11', NULL), 'consent_required', 'no Privacy version → consent_required');
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', '   ', '2026-11-11'), 'consent_required', 'blank version → consent_required');
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', repeat('x', 65), '2026-11-11'), 'consent_required', 'over-long version → consent_required');
+SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11', 18, NULL), 'consent_required', 'no Guidelines version → consent_required');
+SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11', 18, '  '), 'consent_required', 'blank Guidelines version → consent_required');
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11', NULL), 'age_confirmation_required',
   'no age confirmation → age_confirmation_required');
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11', 17), 'age_confirmation_required',
@@ -88,8 +92,8 @@ SELECT ok((SELECT status = 'access_granted' AND onboarded_user_id IS NULL AND on
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11'), 'redeemed', 'valid invite with consent → redeemed');
 SELECT ok((SELECT status = 'onboarded' AND onboarded_user_id = '00000000-0000-4000-8000-0000c0a50001' FROM public.waitlist_signups WHERE email = 'pc-a@example.invalid'),
   '…the invite is consumed and bound to the account');
-SELECT is((SELECT row(terms_version, privacy_version, age_confirmed_minimum, context)::text FROM public.policy_acceptances WHERE user_id = '00000000-0000-4000-8000-0000c0a50001'),
-  '(tos-v1,2026-11-11,18,signup)', '…and exactly the agreed versions and the confirmed age (18) are recorded for it');
+SELECT is((SELECT row(terms_version, privacy_version, guidelines_version, age_confirmed_minimum, context)::text FROM public.policy_acceptances WHERE user_id = '00000000-0000-4000-8000-0000c0a50001'),
+  '(tos-v1,2026-11-11,cg-v1,18,signup)', '…and exactly the agreed versions (incl. the Guidelines) and the confirmed age (18) are recorded for it');
 SELECT ok((SELECT accepted_at = now() FROM public.policy_acceptances WHERE user_id = '00000000-0000-4000-8000-0000c0a50001'),
   '…timestamped by the database at redemption');
 SELECT is(pg_temp.redeem('PCCODE-A', '00000000-0000-4000-8000-0000c0a50001', 'tos-v1', '2026-11-11'), 'already_redeemed', 'retry → already_redeemed');
@@ -109,8 +113,8 @@ SELECT pg_temp.login('00000000-0000-4000-8000-0000c0a50001');
 SELECT is((SELECT count(*)::int FROM public.policy_acceptances), 1, 'a collector sees their own agreement');
 SELECT pg_temp.login('00000000-0000-4000-8000-0000c0a50002');
 SELECT is((SELECT count(*)::int FROM public.policy_acceptances), 0, 'another collector sees none of it');
-SELECT throws_ok($$ INSERT INTO public.policy_acceptances (user_id, terms_version, privacy_version, age_confirmed_minimum)
-                    VALUES ('00000000-0000-4000-8000-0000c0a50002', 'tos-v1', '2026-11-11', 18) $$,
+SELECT throws_ok($$ INSERT INTO public.policy_acceptances (user_id, terms_version, privacy_version, guidelines_version, age_confirmed_minimum)
+                    VALUES ('00000000-0000-4000-8000-0000c0a50002', 'tos-v1', '2026-11-11', 'cg-v1', 18) $$,
   '42501', NULL, 'a client cannot record an agreement itself');
 SELECT throws_ok($$ DELETE FROM public.policy_acceptances $$, '42501', NULL, 'a client cannot delete agreements');
 RESET ROLE;

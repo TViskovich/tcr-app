@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { onAccountInactive } from '@/lib/account-lifecycle-events';
 import { useAuth } from '@/lib/auth';
 import { confirmPassword, invokeEdge, invokeEdgeWithFreshSession } from '@/lib/edge-functions';
+import { fetchPolicyStatus, type PolicyStatus } from '@/lib/policy-acknowledgment';
 import { supabase } from '@/lib/supabase';
 
 // The signed-in collector's account lifecycle (Dashboard Milestone 2):
@@ -34,13 +35,22 @@ import { supabase } from '@/lib/supabase';
 // suspended (an admin may lift it), on return to the app, and on any
 // account_suspended / account_inactive error.
 
-export type LifecycleStatus = 'checking' | 'unknown' | 'active' | 'pending_deletion' | 'deleting' | 'suspended';
+// policy_required (lib/policy-acknowledgment.ts): updated policies are in
+// effect and this account hasn't acknowledged them; the server holds it
+// (reads empty, writes refused) until it does. Pending deletion and
+// suspension take precedence.
+export type LifecycleStatus = 'checking' | 'unknown' | 'active' | 'pending_deletion' | 'deleting' | 'suspended' | 'policy_required';
 
 // What the collector may know about their own suspension.
 export type SuspensionCategory = 'community_guidelines' | 'spam_or_scams' | 'impersonation' | 'intellectual_property' | 'ban_evasion';
 export type Suspension = { category: SuspensionCategory; since: string | null; expiresAt: string | null };
 
-type Snapshot = { status: LifecycleStatus; scheduledFor: string | null; requestedAt: string | null; suspension: Suspension | null };
+type Snapshot = {
+  status: LifecycleStatus; scheduledFor: string | null; requestedAt: string | null; suspension: Suspension | null;
+  // The required policies, when known (for 'policy_required', and to re-check
+  // at a requirement's effective time while 'active').
+  policy?: PolicyStatus | null;
+};
 
 export type ScheduleFailure =
   | 'wrong_password'
@@ -80,7 +90,8 @@ const CHECKING: Snapshot = { status: 'checking', scheduledFor: null, requestedAt
 const UNKNOWN: Snapshot = { status: 'unknown', scheduledFor: null, requestedAt: null, suspension: null };
 const SUSPENDED_RECHECK_MS = 60_000;
 const ACTIVE_RECHECK_MS = 120_000;
-const KNOWN_STATUSES: LifecycleStatus[] = ['active', 'pending_deletion', 'deleting', 'suspended'];
+const KNOWN_STATUSES: LifecycleStatus[] = ['active', 'pending_deletion', 'deleting', 'suspended', 'policy_required'];
+const POLICY_RECHECK_MS = 60_000;
 const CATEGORIES: SuspensionCategory[] = ['community_guidelines', 'spam_or_scams', 'impersonation', 'intellectual_property', 'ban_evasion'];
 const UNKNOWN_RETRY_MS = 5000;
 const DELETION_POLL_MS = 4000;
@@ -226,7 +237,19 @@ export function AccountLifecycleProvider({ children }: { children: ReactNode }) 
       if (userRef.current === forUser) setSnapshot((prev) => (prev.status === 'checking' ? UNKNOWN : prev));
       return;
     }
-    commit(forUser, fromSuspension(suspension as RemoteSuspension | null));
+    const suspended = fromSuspension(suspension as RemoteSuspension | null);
+    if (suspended.status === 'suspended') {
+      commit(forUser, suspended);
+      return;
+    }
+    // Active: are updated policies in effect that this account hasn't
+    // acknowledged yet?
+    const policy = await fetchPolicyStatus();
+    if (policy === 'error') {
+      if (userRef.current === forUser) setSnapshot((prev) => (prev.status === 'checking' ? UNKNOWN : prev));
+      return;
+    }
+    commit(forUser, policy.pending ? { ...ACTIVE, status: 'policy_required', policy } : { ...ACTIVE, policy });
   }, [commit]);
 
   // New signed-in user: show their cached state at once, then check.
@@ -289,6 +312,30 @@ export function AccountLifecycleProvider({ children }: { children: ReactNode }) 
       if (expiry) clearTimeout(expiry);
     };
   }, [userId, suspended, suspensionExpiresAt, refresh]);
+
+  // Updated policies: re-check right when a scheduled requirement takes
+  // effect (sessions already open are held by the server from that moment;
+  // this shows the acknowledgment screen instead of an empty app), and
+  // every minute while held (the requirement may be withdrawn).
+  const policyRequired = snapshot.status === 'policy_required';
+  const policyStartsAt = snapshot.status === 'active' && snapshot.policy?.configured && !snapshot.policy.active
+    ? snapshot.policy.effectiveAt
+    : null;
+  useEffect(() => {
+    if (!userId) return;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let start: ReturnType<typeof setTimeout> | null = null;
+    if (policyRequired) poll = setInterval(() => void refresh(), POLICY_RECHECK_MS);
+    if (policyStartsAt) {
+      const ms = new Date(policyStartsAt).getTime() - Date.now();
+      // setTimeout's limit is ~24.8 days; the regular active re-check covers longer waits.
+      if (ms < 2_000_000_000) start = setTimeout(() => void refresh(), Math.max(0, ms) + 2_000);
+    }
+    return () => {
+      if (poll) clearInterval(poll);
+      if (start) clearTimeout(start);
+    };
+  }, [userId, policyRequired, policyStartsAt, refresh]);
 
   // Keep retrying while the state is unknown (e.g. offline at first launch).
   const unknown = snapshot.status === 'unknown';

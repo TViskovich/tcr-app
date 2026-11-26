@@ -871,6 +871,8 @@ export default function ConversationScreen() {
           // unavailable state (and re-check this account).
           if (result.reason === 'inactive') accountErrorMessage({ message: 'account_inactive' });
           if (result.reason === 'suspended') accountErrorMessage({ message: 'account_suspended' });
+          // Updated policies not yet acknowledged: re-check, which shows the acknowledgment screen.
+          if (result.reason === 'policy') accountErrorMessage({ message: 'policy_acknowledgment_required' });
           setNewMessage(body ?? '');
           setPendingSend(null);
           // The other account was permanently deleted: still readable,

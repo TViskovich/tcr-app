@@ -11,7 +11,7 @@
 // Deploy with `supabase functions deploy redeem-waitlist-invite --no-verify-jwt`.
 //
 // Request:  POST { code, email, password, username,
-//                  policy_consent: { terms_version, privacy_version },
+//                  policy_consent: { terms_version, privacy_version, guidelines_version },
 //                  age_confirmation: { confirmed: true, minimum_age: 18 } }
 // Response: 200 { status: 'ok', result: 'redeemed' | 'already_redeemed' }
 //             → the app then signs in with signInWithPassword. No session or
@@ -24,9 +24,10 @@
 //         | 503 { status: 'failed', reason: 'retry' }   outcome unknown — safe to retry with the same input
 //         | 500 { status: 'failed', reason: 'signup_failed' }
 //
-// TERMS / PRIVACY CONSENT AND AGE: the caller must send the current Terms of
-// Service and Privacy Policy versions (_shared/legal-policies.ts) as
-// policy_consent, and confirm being at least 18 (age_confirmation — an
+// TERMS / PRIVACY / GUIDELINES CONSENT AND AGE: the caller must send the
+// current Terms of Service, Privacy Policy and Community Guidelines versions
+// (_shared/legal-policies.ts) as policy_consent, and confirm being at least
+// 18 (age_confirmation — an
 // invitation does not imply eligibility; no date of birth is collected).
 // Both are checked with the other input, before the invite is looked at or
 // any account exists: missing consent → 400 consent_required, other versions
@@ -45,7 +46,7 @@
 //   2. admin.createUser({ email_confirm: true }) — the existing
 //      handle_new_user trigger still creates the profile + account number.
 //      A taken username fails inside that trigger (nothing is created).
-//   3. redeem_waitlist_invite_with_consent(hash, user_id, terms, privacy, age) —
+//   3. redeem_waitlist_invite_with_consent(hash, user_id, terms, privacy, guidelines, age) —
 //      locks the invite row and re-checks status, expiry and the ACCOUNT's
 //      real email at commit time, then sets onboarded / onboarded_at /
 //      onboarded_user_id and records the agreement and age. Retried once on
@@ -95,6 +96,7 @@ type RedeemOutcome =
   | 'email_mismatch'
   | 'no_user'
   | 'consent_required'
+  | 'consent_outdated'
   | 'age_confirmation_required';
 
 function log(fields: Record<string, unknown>) {
@@ -172,6 +174,7 @@ async function redeem(codeHash: string, userId: string, consent: PolicyConsent, 
         p_user_id: userId,
         p_terms_version: consent.termsVersion,
         p_privacy_version: consent.privacyVersion,
+        p_guidelines_version: consent.guidelinesVersion,
         p_age_confirmed_minimum: minimumAge,
       });
       const row = (Array.isArray(data) ? data[0] : data) as { outcome: RedeemOutcome } | undefined;
@@ -220,6 +223,22 @@ Deno.serve(async (req: Request) => {
   if (minimumAge === 'required') return failed('age_confirmation_required', 400);
   // A draft is never recorded as the agreement on a hosted project.
   if (!policiesPublished() && !draftPoliciesAllowed(Deno.env)) return failed('policies_unpublished', 409);
+
+  // Once the owners activate required policy versions (private.
+  // policy_requirements), the agreement must be to exactly those — checked
+  // before anything is created. redeem_waitlist_invite_with_consent checks
+  // again atomically.
+  const { data: requirementMet, error: requirementError } = await serviceRoleClient().rpc('signup_policy_requirement_met', {
+    p_terms_version: consent.termsVersion,
+    p_privacy_version: consent.privacyVersion,
+    p_guidelines_version: consent.guidelinesVersion,
+    p_age_confirmed_minimum: minimumAge,
+  });
+  if (requirementError) {
+    log({ outcome: 'requirement_check_failed', db_code: requirementError.code });
+    return failed('retry', 503);
+  }
+  if (requirementMet !== true) return failed('consent_outdated', 409);
   // Malformed and unknown codes are indistinguishable to the caller.
   const codeHash = await inviteCodeHash(body.code);
   if (!codeHash) return failed('invalid', 409);
@@ -321,8 +340,11 @@ Deno.serve(async (req: Request) => {
   }
   // consent_required / age_confirmation_required here would mean the RPC
   // disagrees with the checks above (never expected) — reported as a plain
-  // failure, the account removed.
+  // failure, the account removed. consent_outdated: the database's required
+  // versions (once activated) differ from this function's — the app and
+  // server must be updated together.
   const reason =
     outcome === 'no_user' || outcome === 'consent_required' || outcome === 'age_confirmation_required' ? 'signup_failed' : outcome;
+  if (outcome === 'consent_outdated') log({ outcome: 'consent_outdated_by_database' });
   return failed(reason, reason === 'signup_failed' ? 500 : 409);
 });

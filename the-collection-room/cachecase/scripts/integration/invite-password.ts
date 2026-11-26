@@ -20,15 +20,15 @@
 //   supabase functions serve --env-file <local functions env>
 // Run (Node 24 runs .ts directly):  node scripts/integration/invite-password.ts
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 
 import { createClient } from '@supabase/supabase-js';
 
 import { ageConfirmation, currentPolicyConsent } from '../../lib/legal-policies.ts';
+import { localStack } from './local-stack.ts';
 
-const raw = execFileSync('supabase', ['status', '-o', 'json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-const st = JSON.parse(raw.slice(raw.indexOf('{'))) as Record<string, string>;
-if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(st.API_URL)) throw new Error(`Refusing: ${st.API_URL} is not local.`);
+// The primary local stack, or an isolated one (CACHECASE_STACK_WORKDIR) —
+// hosted projects are always refused (local-stack.ts).
+const st = localStack().st;
 const opts = { auth: { persistSession: false, autoRefreshToken: false } };
 const admin = createClient(st.API_URL, st.SERVICE_ROLE_KEY, opts);
 const client = () => createClient(st.API_URL, st.ANON_KEY, opts);
@@ -107,6 +107,8 @@ async function main() {
     ['policy_consent: true', true, 400, 'consent_required'],
     ['{ accepted: true } (no versions)', { accepted: true }, 400, 'consent_required'],
     ['blank Terms version', { ...currentPolicyConsent(), terms_version: '' }, 400, 'consent_required'],
+    ['no Community Guidelines version', { ...currentPolicyConsent(), guidelines_version: undefined }, 400, 'consent_required'],
+    ['an older Guidelines version', { ...currentPolicyConsent(), guidelines_version: '2000-01-01' }, 409, 'consent_outdated'],
     ['an older Terms version', { ...currentPolicyConsent(), terms_version: '2000-01-01' }, 409, 'consent_outdated'],
     ['an older Privacy version', { ...currentPolicyConsent(), privacy_version: '2000-01-01' }, 409, 'consent_outdated'],
   ];
@@ -164,10 +166,11 @@ async function main() {
   check('…with its profile and username', profA?.username === A.username, profA);
   check('…and the password signs in', !(await client().auth.signInWithPassword({ email: A.email, password: pwA })).error);
   const { data: accA } = await admin.from('policy_acceptances')
-    .select('terms_version, privacy_version, age_confirmed_minimum, context, accepted_at').eq('user_id', userA?.id ?? '');
+    .select('terms_version, privacy_version, guidelines_version, age_confirmed_minimum, context, accepted_at').eq('user_id', userA?.id ?? '');
   const want = currentPolicyConsent();
-  check('…and the Terms / Privacy agreement and 18+ confirmation are recorded for it, with the versions and a timestamp',
+  check('…and the Terms / Privacy / Guidelines agreement and 18+ confirmation are recorded for it, with the versions and a timestamp',
     accA?.length === 1 && accA[0].terms_version === want.terms_version && accA[0].privacy_version === want.privacy_version
+      && accA[0].guidelines_version === want.guidelines_version
       && accA[0].age_confirmed_minimum === 18 && accA[0].context === 'signup'
       && Date.now() - Date.parse(accA[0].accepted_at) < 120_000, accA);
   const signedIn = client();

@@ -76,13 +76,20 @@ function RootLayoutNav() {
   const accountSuspended = !!session && lifecycleStatus === 'suspended';
   const onSuspendedScreen = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'suspended';
   const onDeleteScreen = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'delete';
+  // Updated policies in effect and not yet acknowledged (20261205113000):
+  // the server already holds the account (reads empty, writes refused); the
+  // app shows only the acknowledgment screen — plus the policy readers it
+  // links to and Delete Account — until the acknowledgment is recorded.
+  const policyRequired = !!session && lifecycleStatus === 'policy_required';
+  const onAcknowledgeScreen = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'acknowledge';
+  const onPolicyReader = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'policy';
 
   // Single authoritative unread-DM-message source for the whole
   // authenticated session — mounted here (above both <Stack> and
   // <GlobalFloatingTabBar>) so the Tabs-group badge and the floating bar's
   // own badge, rendered outside the tabs subtree, share one query/poll
   // lifecycle and one count instead of each owning a private instance.
-  const { unreadCount, latestUnreadAt, refresh: refreshMessageBadge } = useUnreadMessages(accountHidden || accountSuspended || lifecycleUnknown || held ? undefined : session?.user?.id);
+  const { unreadCount, latestUnreadAt, refresh: refreshMessageBadge } = useUnreadMessages(accountHidden || accountSuspended || policyRequired || lifecycleUnknown || held ? undefined : session?.user?.id);
   const messageBadgeContextValue = useMemo(
     () => ({ unreadCount, latestUnreadAt, refreshMessageBadge }),
     [unreadCount, latestUnreadAt, refreshMessageBadge],
@@ -120,16 +127,23 @@ function RootLayoutNav() {
       }
       return;
     }
-    if (inAuthGroup || onPendingScreen || onSuspendedScreen) router.replace('/(tabs)');
+    if (policyRequired) {
+      if (!onAcknowledgeScreen && !onPolicyReader && !onDeleteScreen) {
+        if (router.canDismiss()) router.dismissAll();
+        router.replace('/account/acknowledge');
+      }
+      return;
+    }
+    if (inAuthGroup || onPendingScreen || onSuspendedScreen || onAcknowledgeScreen) router.replace('/(tabs)');
   }, [session, loading, held, onResetScreen, inAuthGroup, lifecycleChecking, lifecycleUnknown, accountHidden, onPendingScreen,
-      accountSuspended, onSuspendedScreen, onDeleteScreen, router]);
+      accountSuspended, onSuspendedScreen, onDeleteScreen, policyRequired, onAcknowledgeScreen, onPolicyReader, router]);
 
   // The floating tab bars are part of the app only while the app itself is
   // shown. Also tells scrollable screens whether to reserve room for the bar
   // (lib/floating-tab-bar-layout.tsx) — e.g. Delete Account, reachable from
   // the Account Suspended screen, where no bar is shown.
   const floatingBarAllowed =
-    !!session && !held && !inAuthGroup && !accountHidden && !accountSuspended && !lifecycleChecking && !lifecycleUnknown && !onPendingScreen;
+    !!session && !held && !inAuthGroup && !accountHidden && !accountSuspended && !policyRequired && !lifecycleChecking && !lifecycleUnknown && !onPendingScreen;
 
   // Withhold the route tree until the initial session restore resolves —
   // otherwise (auth) or (tabs) can paint for a frame before the redirect
@@ -199,6 +213,7 @@ function RootLayoutNav() {
             <Stack.Screen name="account/policy/[document]" options={{ headerShown: false }} />
             <Stack.Screen name="account/pending" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="account/suspended" options={{ headerShown: false, gestureEnabled: false }} />
+            <Stack.Screen name="account/acknowledge" options={{ headerShown: false, gestureEnabled: false }} />
           </Stack>
           {floatingBarAllowed ? <GlobalFloatingTabBar /> : null}
           {/* Until the account's state is known, nothing of the app shows —

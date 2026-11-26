@@ -18,7 +18,16 @@ import {
   POLICY_VERSIONS,
 } from './legal-policies.ts';
 
-const current = { terms_version: POLICY_VERSIONS.termsOfService, privacy_version: POLICY_VERSIONS.privacyPolicy };
+const current = {
+  terms_version: POLICY_VERSIONS.termsOfService,
+  privacy_version: POLICY_VERSIONS.privacyPolicy,
+  guidelines_version: POLICY_VERSIONS.communityGuidelines,
+};
+const parsed = {
+  termsVersion: POLICY_VERSIONS.termsOfService,
+  privacyVersion: POLICY_VERSIONS.privacyPolicy,
+  guidelinesVersion: POLICY_VERSIONS.communityGuidelines,
+};
 const env = (vars: Record<string, string>) => ({ get: (k: string) => vars[k] });
 
 Deno.test('the server and the app require the same versions and minimum age', () => {
@@ -28,10 +37,7 @@ Deno.test('the server and the app require the same versions and minimum age', ()
 });
 
 Deno.test('exactly what the app sends is accepted', () => {
-  assertEquals(parsePolicyConsent(currentPolicyConsent()), {
-    termsVersion: POLICY_VERSIONS.termsOfService,
-    privacyVersion: POLICY_VERSIONS.privacyPolicy,
-  });
+  assertEquals(parsePolicyConsent(currentPolicyConsent()), parsed);
   assertEquals(parseAgeConfirmation(ageConfirmation()), 18);
 });
 
@@ -39,9 +45,13 @@ Deno.test('missing or malformed consent is required, not accepted', () => {
   for (const raw of [undefined, null, true, 'yes', 1, [], {}, [current],
     { terms_version: POLICY_VERSIONS.termsOfService },
     { privacy_version: POLICY_VERSIONS.privacyPolicy },
-    { terms_version: '', privacy_version: POLICY_VERSIONS.privacyPolicy },
-    { terms_version: POLICY_VERSIONS.termsOfService, privacy_version: '   ' },
-    { terms_version: 1, privacy_version: POLICY_VERSIONS.privacyPolicy },
+    { ...current, terms_version: '' },
+    { ...current, privacy_version: '   ' },
+    { ...current, terms_version: 1 },
+    // The Community Guidelines version is required too.
+    { terms_version: POLICY_VERSIONS.termsOfService, privacy_version: POLICY_VERSIONS.privacyPolicy },
+    { ...current, guidelines_version: '' },
+    { ...current, guidelines_version: null },
     { accepted: true }]) {
     assertEquals(parsePolicyConsent(raw), 'required', JSON.stringify(raw));
   }
@@ -51,13 +61,11 @@ Deno.test('other versions (an older or newer app) are outdated', () => {
   assertEquals(parsePolicyConsent({ ...current, terms_version: '2020-01-01' }), 'outdated');
   assertEquals(parsePolicyConsent({ ...current, privacy_version: '2026-11-11' }), 'outdated');
   assertEquals(parsePolicyConsent({ ...current, terms_version: ` ${current.terms_version}` }), 'outdated');
+  assertEquals(parsePolicyConsent({ ...current, guidelines_version: '2020-01-01' }), 'outdated');
 });
 
 Deno.test('extra fields are ignored; only the two versions are recorded', () => {
-  assertEquals(parsePolicyConsent({ ...current, accepted_at: '1999-01-01', user_id: 'x' }), {
-    termsVersion: POLICY_VERSIONS.termsOfService,
-    privacyVersion: POLICY_VERSIONS.privacyPolicy,
-  });
+  assertEquals(parsePolicyConsent({ ...current, accepted_at: '1999-01-01', user_id: 'x' }), parsed);
 });
 
 Deno.test('the age confirmation must be explicit: confirmed === true and minimum_age === 18', () => {
@@ -70,11 +78,13 @@ Deno.test('the age confirmation must be explicit: confirmed === true and minimum
   assertEquals(parseAgeConfirmation({ confirmed: true, minimum_age: 18, date_of_birth: 'ignored' }), 18);
 });
 
-Deno.test('policies count as published only when both versions are dates', () => {
-  assertEquals(policiesPublished({ termsOfService: '2026-12-01', privacyPolicy: '2026-12-01' }), true);
-  assertEquals(policiesPublished({ termsOfService: 'draft', privacyPolicy: '2026-12-01' }), false);
-  assertEquals(policiesPublished({ termsOfService: '2026-12-01', privacyPolicy: 'draft' }), false);
-  assertEquals(policiesPublished({ termsOfService: '', privacyPolicy: '2026-12-01' }), false);
+Deno.test('policies count as published only when all three versions are dates', () => {
+  const d = '2026-12-01';
+  assertEquals(policiesPublished({ termsOfService: d, privacyPolicy: d, communityGuidelines: d }), true);
+  assertEquals(policiesPublished({ termsOfService: 'draft', privacyPolicy: d, communityGuidelines: d }), false);
+  assertEquals(policiesPublished({ termsOfService: d, privacyPolicy: 'draft', communityGuidelines: d }), false);
+  assertEquals(policiesPublished({ termsOfService: d, privacyPolicy: d, communityGuidelines: 'draft' }), false);
+  assertEquals(policiesPublished({ termsOfService: '', privacyPolicy: d, communityGuidelines: d }), false);
   // The current (revised review draft) versions are not published.
   assertEquals(policiesPublished(), false);
 });

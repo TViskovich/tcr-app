@@ -16,14 +16,17 @@ export const ACCOUNT_INACTIVE_MESSAGE =
   'Your account is scheduled for deletion, so this isn’t available. Cancel the deletion to use CacheCase again.';
 export const ACCOUNT_SUSPENDED_MESSAGE = 'Your account is suspended, so this isn’t available.';
 export const ACCOUNT_UNAVAILABLE_MESSAGE = 'This collector isn’t available right now.';
+export const POLICY_ACKNOWLEDGMENT_MESSAGE = 'Review and accept CacheCase’s updated policies to continue.';
 export const CONVERSATION_CLOSED_MESSAGE = 'This account has been deleted, so the conversation is read-only.';
 
 type MaybeError = { message?: unknown } | null | undefined;
 
-export function accountErrorKind(error: MaybeError): 'inactive' | 'suspended' | 'unavailable' | 'closed' | null {
+export function accountErrorKind(error: MaybeError): 'inactive' | 'suspended' | 'policy' | 'unavailable' | 'closed' | null {
   const message = typeof error?.message === 'string' ? error.message : '';
   if (message === 'account_inactive') return 'inactive';
   if (message === 'account_suspended') return 'suspended';
+  // Updated policies in effect, not yet acknowledged (20261205113000).
+  if (message === 'policy_acknowledgment_required') return 'policy';
   if (message === 'account_unavailable') return 'unavailable';
   // A direct conversation whose other account was permanently deleted.
   if (message === 'conversation_closed') return 'closed';
@@ -44,6 +47,11 @@ export function accountErrorMessage(error: MaybeError): string | null {
     // Re-checks the account, which shows the Account Suspended screen.
     notifyAccountInactive();
     return ACCOUNT_SUSPENDED_MESSAGE;
+  }
+  if (kind === 'policy') {
+    // Re-check: the app then shows the acknowledgment screen.
+    notifyAccountInactive();
+    return POLICY_ACKNOWLEDGMENT_MESSAGE;
   }
   if (kind === 'unavailable') return ACCOUNT_UNAVAILABLE_MESSAGE;
   if (kind === 'closed') return CONVERSATION_CLOSED_MESSAGE;

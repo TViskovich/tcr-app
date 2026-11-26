@@ -329,6 +329,26 @@ export async function collectWaitlist(client: SupabaseClient, userId: string) {
   }));
 }
 
+// The collector's own policy agreements (account/policy_acceptances.json):
+// which Terms of Service, Privacy Policy and Community Guidelines versions
+// they agreed to, when, in what context (signup, or acknowledging updated
+// policies), and the minimum age they confirmed. Read with the service role
+// for this account only (user_id = the account). Never exported: the row id
+// and the account id (the archive is already this account's).
+export async function collectPolicyAcceptances(client: SupabaseClient, userId: string) {
+  const rows = await fetchAll((f, t) => client.from('policy_acceptances')
+    .select('terms_version, privacy_version, guidelines_version, age_confirmed_minimum, context, accepted_at')
+    .eq('user_id', userId).order('accepted_at').range(f, t));
+  return rows.map((r) => ({
+    accepted_at: r.accepted_at ?? null,
+    context: r.context ?? null,
+    terms_of_service_version: r.terms_version ?? null,
+    privacy_policy_version: r.privacy_version ?? null,
+    community_guidelines_version: r.guidelines_version ?? null,
+    confirmed_minimum_age: r.age_confirmed_minimum ?? null,
+  }));
+}
+
 // Sign-in facts about the account, from Supabase Auth. Only what describes
 // the collector's own account: never password hashes, identities, provider
 // or session tokens, recovery/confirmation tokens or MFA secrets.
@@ -741,6 +761,7 @@ export async function collectData(
   const activity = await collectActivity(client, userId);
   const tagging = await collectTags(client, userId);
   const waitlist = await collectWaitlist(client, userId);
+  const policyAcceptances = await collectPolicyAcceptances(client, userId);
 
   const profileJson = {
     account: {
@@ -756,6 +777,7 @@ export async function collectData(
   const files: DataFile[] = [
     { name: 'account/profile.json', bytes: json(profileJson) },
     { name: 'account/waitlist.json', bytes: json(waitlist) },
+    { name: 'account/policy_acceptances.json', bytes: json(policyAcceptances) },
     { name: 'collections/collections.json', bytes: json(collectionsJson) },
     {
       name: 'collections/collections.csv',
@@ -797,6 +819,7 @@ export async function collectData(
       ...activity.counts,
       ...tagging.counts,
       waitlist_records: waitlist.length,
+      policy_acceptances: policyAcceptances.length,
     },
     withheld: {
       tags_received_not_visible_omitted: tagging.receivedNotVisible,
@@ -843,6 +866,10 @@ account/profile.json         Your account and profile. "account" has your email,
 account/waitlist.json        The CacheCase waitlist signup linked to this account by the invite it redeemed:
                              name, email, reserved username, status and dates. Invite codes are never included.
                              An empty list means no signup is linked to this account
+account/policy_acceptances.json  Your agreements to CacheCase's policies: when, whether at sign-up or when
+                             accepting updated policies, the Terms of Service, Privacy Policy and Community
+                             Guidelines versions you agreed to, and the minimum age you confirmed (18). No date of
+                             birth is collected
 collections/collections.*    Your collections (JSON and CSV). "path" shows nesting; parent_id links to the parent
 items/items.*                Your items with all category details and photo file names (JSON and CSV)
 grails/grails.json           Your Top 9 Grails by position

@@ -75,6 +75,7 @@ test('no block is empty', () => {
 test('the consent versions are the bundled documents’ versions', () => {
   assert.equal(POLICY_VERSIONS.privacyPolicy, PRIVACY_POLICY.version);
   assert.equal(POLICY_VERSIONS.termsOfService, TERMS_OF_SERVICE.version);
+  assert.equal(POLICY_VERSIONS.communityGuidelines, COMMUNITY_GUIDELINES.version);
 });
 
 test('a published document has a real Effective Date that is its version, and no placeholders', () => {
