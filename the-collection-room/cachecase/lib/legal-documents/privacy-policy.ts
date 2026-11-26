@@ -1,18 +1,19 @@
 import { CACHECASE_PRIVACY_POLICY_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Privacy Policy — verbatim from the revised review draft
-// ("CacheCase_Privacy_Policy_Revised_FOR_REVIEW.pdf"). Do not edit the
-// wording here; replace the whole document from the approved source.
+// CacheCase Privacy Policy — publication-ready DRAFT (not approved).
 //
-// STATUS: DRAFT. This revision materially changes the policy published on
-// November 11, 2026 (18+ eligibility in section 9, info@cachecase.com as the
-// contact, Registry described as not yet available), but its header still
-// reads "Effective Date: November 11, 2026". That date is reproduced exactly
-// as written; it is NOT treated as this revision's effective date until the
-// owners approve one. On publication: set status 'published' and version to
-// the approved Effective Date (YYYY-MM-DD), together with the consent version
-// in lib/legal-policies.ts and supabase/functions/_shared/legal-policies.ts.
+// Revised from the review draft ("CacheCase_Privacy_Policy_Revised_FOR_REVIEW.pdf")
+// to describe what CacheCase actually does, verified against the code (see
+// docs/launch/legal-policy-review-items.md for the sources, the claims that
+// still need confirming, and the items that need owner or legal approval).
+//
+// STATUS: DRAFT. Its dates are assigned on the day it is published. Until the
+// owners and counsel approve it: status 'draft', version 'draft'. On
+// publication: replace the date lines with the real dates, set status
+// 'published' and version to the Effective Date (YYYY-MM-DD) — together with
+// the consent versions in lib/legal-policies.ts and
+// supabase/functions/_shared/legal-policies.ts.
 
 export const PRIVACY_POLICY: LegalDocument = {
   id: 'privacy-policy',
@@ -20,76 +21,92 @@ export const PRIVACY_POLICY: LegalDocument = {
   status: 'draft',
   version: 'draft',
   url: CACHECASE_PRIVACY_POLICY_URL,
-  dateLines: ['Effective Date: November 11, 2026'],
+  dateLines: ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'],
   blocks: [
     {
       kind: 'paragraph',
       text: 'CacheCase ("CacheCase," "we," "us," or "our") is a digital platform that allows collectors to organize, showcase, and share their collections and connect with other collectors.',
     },
-    { kind: 'paragraph', text: 'CacheCase is operated by Emilio Gonzales and Thomas Viskovich.' },
     {
       kind: 'paragraph',
-      text: 'This Privacy Policy describes how we collect, use, store, share, and protect information when you use the CacheCase mobile application, website, and related services (collectively, the "Services").',
+      text: 'CacheCase is operated by Emilio Gonzales and Thomas Viskovich, as individuals. CacheCase is not a separately incorporated company.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'This Privacy Policy describes how we collect, use, store, share, and protect information when you use the CacheCase mobile application, website, and related services (collectively, the "Services"). CacheCase is currently available as an invite-only beta.',
     },
 
     { kind: 'heading', text: '1. Information We Collect' },
-    { kind: 'subheading', text: 'Account and Profile Information' },
-    { kind: 'paragraph', text: 'When you register for or use CacheCase, we may collect:' },
+    { kind: 'subheading', text: 'Account and Sign-In Information' },
     {
-      kind: 'list',
-      items: [
-        'Email address and authentication information',
-        'Username and display name',
-        'Profile pictures and biographies',
-        'Website information you voluntarily provide',
-        'Optional profile location',
-        'Account identifiers and preferences',
-      ],
+      kind: 'paragraph',
+      text: 'When you create an account, we collect your email address, the username and display name you choose, and your password. Your password is handled by our authentication provider, Supabase, and is stored only in a protected (hashed) form. We also keep account identifiers and sign-in information, such as when your account was created and when you last signed in.',
     },
-    { kind: 'paragraph', text: 'Authentication is managed through our authentication provider, Supabase.' },
+    { kind: 'subheading', text: 'Invitations and the Waitlist' },
+    {
+      kind: 'paragraph',
+      text: 'CacheCase accounts can be created only with an invitation. If you join the waitlist through our website, we collect the name and email address you provide and any username reserved for you. We use this information to manage the waitlist, to confirm that you joined it, and to send your invitation. Invitation codes are stored only in a protected form that cannot be read back.',
+    },
+    { kind: 'paragraph', text: 'When you create an account with an invitation, your waitlist record is linked to your account.' },
+    { kind: 'subheading', text: 'Policy Agreements and Age Confirmation' },
+    {
+      kind: 'paragraph',
+      text: 'When you create an account, and when you accept updated policies, we record which versions of our Terms of Service, Privacy Policy, and Community Guidelines you agreed to or acknowledged, when you did so, and that you confirmed you are at least 18 years old. We do not ask for or store your date of birth.',
+    },
+    { kind: 'subheading', text: 'Profile Information' },
+    {
+      kind: 'paragraph',
+      text: 'Your profile can include a profile photo, banner and showcase images, a biography, a website, your collecting interests, and other details you choose to add.',
+    },
     { kind: 'subheading', text: 'Optional Profile Location' },
-    { kind: 'paragraph', text: 'Users may voluntarily enter a general location, such as a city or region, in their profile.' },
     {
       kind: 'paragraph',
-      text: "Providing location information is entirely optional. CacheCase does not request GPS coordinates or automatically determine a user's precise geographic location through this feature.",
+      text: 'You may choose to enter a general location, such as a city or region, in your profile. Providing a location is entirely optional. CacheCase does not request access to your device’s location and does not determine your precise location.',
+    },
+    { kind: 'paragraph', text: 'If you add a location to your profile, it is visible to anyone who can see your profile.' },
+    {
+      kind: 'paragraph',
+      text: 'Photos can contain information added by your device or camera, such as when or where a photo was taken. CacheCase does not read or use this information, but depending on how a photo was taken and processed, it may remain in the file you upload. If you do not want to share it, remove it before uploading.',
+    },
+    { kind: 'subheading', text: 'Collections, Items, and Photographs' },
+    {
+      kind: 'paragraph',
+      text: 'We store the collections, folders, and items you add, the details you enter about them (such as grading, condition, and descriptions), the photographs you upload, and the privacy settings you choose for them.',
     },
     {
       kind: 'paragraph',
-      text: "If provided, your profile location may be visible to other users according to your profile's visibility settings.",
+      text: 'Registry and ownership-transfer features are not available during the beta. If and when registry functionality is made available, we will update this Privacy Policy before collecting information for it.',
     },
-    { kind: 'subheading', text: 'Collections and User-Generated Content' },
-    { kind: 'paragraph', text: 'We collect content that users choose to create, upload, or share through CacheCase, including:' },
+    { kind: 'subheading', text: 'Posts, Comments, and Other Activity' },
+    { kind: 'paragraph', text: 'We store the activity you create on CacheCase, including:' },
     {
       kind: 'list',
       items: [
-        'Collectible item information and photographs',
-        'Collection names, descriptions, and organizational details',
-        'Posts, comments, and replies',
-        'Grails showcases and saved content',
-        'Card registry information and associated records, if and when registry functionality is made available',
-        'Other content users voluntarily submit',
+        'Posts, comments, replies, quotes, and reposts',
+        'Likes, saved content, follows, and ratings of other collectors’ Grails',
+        'Tags you add to, or receive on, items and collections',
+        'Your Grails showcase',
+        'Notifications about activity involving you',
       ],
     },
-    { kind: 'paragraph', text: 'Content shared through public features may be visible to other CacheCase users or visitors.' },
-    { kind: 'subheading', text: 'Social Interactions and Direct Messages' },
+    { kind: 'subheading', text: 'Direct Messages' },
     {
       kind: 'paragraph',
-      text: 'CacheCase provides social features, including user profiles, following, feeds, comments, and direct messaging.',
+      text: 'We store the messages you send and receive, photos attached to them, the participants in each conversation, when messages were sent and read, and conversations you hide. Direct messages are not displayed publicly, and they are not end-to-end encrypted.',
     },
-    { kind: 'paragraph', text: 'To operate these features, we process information such as:' },
+    { kind: 'subheading', text: 'Item Views' },
     {
-      kind: 'list',
-      items: [
-        'User interactions and follows',
-        'Posts, replies, and comments',
-        'Direct message content',
-        'Message participants and timestamps',
-        'Related notifications',
-      ],
+      kind: 'paragraph',
+      text: 'When a signed-in collector views another collector’s item, we count the view so that the item’s owner can see how many views their items have received. To avoid counting repeat views, we briefly keep a record of which signed-in collector viewed which item. Owners see view totals only, not who viewed their items.',
+    },
+    { kind: 'subheading', text: 'Reports, Blocks, and Moderation' },
+    {
+      kind: 'paragraph',
+      text: 'If you report content or an account, we record the report, the reason and any details you provide, and a copy of the reported content as it appeared when you reported it ("report evidence"). If you block another collector, we record the block.',
     },
     {
       kind: 'paragraph',
-      text: 'Direct messages are not displayed publicly. Authorized service providers or personnel may access information when reasonably necessary for service operation, security, troubleshooting, or enforcement of our policies, subject to appropriate access controls.',
+      text: 'When we take moderation action, we record what was done and why, including any content restriction, account restriction, or suspension. We may keep a copy of images that we restrict while we review them.',
     },
     { kind: 'subheading', text: 'Technical and Security Information' },
     {
@@ -112,7 +129,7 @@ export const PRIVACY_POLICY: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'Technical information processed automatically by our infrastructure providers may still be collected for service operation and security.',
+      text: 'If you test CacheCase through Apple’s TestFlight, Apple may provide us with crash reports and any feedback, including screenshots, that you choose to submit.',
     },
     { kind: 'subheading', text: 'Support Communications' },
     {
@@ -125,45 +142,64 @@ export const PRIVACY_POLICY: LegalDocument = {
     {
       kind: 'list',
       items: [
-        'Register, authenticate, and manage user accounts',
-        'Store and organize collections and collectible items',
-        'Display profiles, posts, showcases, and other content',
+        'Create, authenticate, and manage accounts, and run the invite-only waitlist',
+        'Confirm eligibility and record your agreement to our policies',
+        'Store and display your collections, items, profile, posts, and other content',
         'Enable social interactions and direct messaging',
-        'Maintain card registry information if and when registry functionality is available',
+        'Show item owners how many views their items have received',
+        'Send account and service emails, such as waitlist confirmations, invitations, and password-reset codes',
         'Provide customer support',
-        'Investigate reports and enforce community standards',
+        'Investigate reports and enforce our Terms of Service and Community Guidelines',
         'Detect fraud, abuse, and unauthorized access',
-        'Maintain and improve application security and reliability',
+        'Provide Download My Data and process account deletion',
+        'Maintain and improve the security and reliability of CacheCase',
         'Comply with applicable legal requirements',
       ],
     },
     {
       kind: 'paragraph',
-      text: 'We do not currently use collected personal information for third-party advertising or cross-app advertising tracking.',
+      text: 'We do not use personal information for third-party advertising or cross-app advertising tracking, and we do not sell personal information.',
     },
 
-    { kind: 'heading', text: '3. Public Content and Profile Visibility' },
+    { kind: 'heading', text: '3. What Others Can See' },
     {
       kind: 'paragraph',
-      text: 'Certain information shared through CacheCase may be publicly accessible, including usernames, profile information, posts, comments, and collections made available through public features.',
+      text: 'Your username, display name, profile photo, banner, biography, and other profile details, and your posts and comments, are public: other collectors, and people who are not signed in, can see them.',
     },
-    { kind: 'paragraph', text: 'Users should avoid publishing sensitive personal information through public portions of the Services.' },
     {
       kind: 'paragraph',
-      text: 'Information entered into an optional public profile field, including general location information, may be visible to others.',
+      text: 'Collections and items you mark as private are visible only to you, with one exception: an item you place in your Grails showcase is shown on your profile even if it, or its collection, is private.',
     },
-    { kind: 'paragraph', text: 'The availability of privacy controls depends on the features implemented in the current version of CacheCase.' },
+    {
+      kind: 'paragraph',
+      text: 'Profile images and images included in posts you share are stored as publicly accessible files, so anyone with a link to one of those images can view it.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'Direct messages are visible only to the participants in the conversation, and to us as described in this Privacy Policy, for example when a message is reported.',
+    },
+    { kind: 'paragraph', text: 'Avoid publishing sensitive personal information through public parts of CacheCase.' },
 
-    { kind: 'heading', text: '4. Third-Party Services and Information Sharing' },
-    { kind: 'paragraph', text: 'CacheCase uses Supabase to support core application functionality, including:' },
-    { kind: 'list', items: ['Account authentication', 'Database storage', 'Image and file storage', 'Application backend services'] },
-    { kind: 'paragraph', text: 'Supabase processes information as necessary to provide these services.' },
-    { kind: 'paragraph', text: 'We may share or disclose information:' },
+    { kind: 'heading', text: '4. Service Providers and Sharing' },
+    { kind: 'paragraph', text: 'We use the following service providers to operate CacheCase:' },
     {
       kind: 'list',
       items: [
-        'With service providers operating on our behalf',
-        'With other users when you choose to share content or communicate with them',
+        'Supabase, which provides account authentication, our database, file storage, and server functions, and sends account emails such as password-reset codes',
+        'Resend, which sends emails such as waitlist confirmations and invitations',
+        'Framer, which hosts the CacheCase website, including the waitlist form',
+      ],
+    },
+    { kind: 'paragraph', text: 'These providers process information on our behalf, as needed to provide their services to us.' },
+    {
+      kind: 'paragraph',
+      text: 'Apple distributes the CacheCase app through the App Store and TestFlight. Apple’s handling of your information is governed by Apple’s own privacy policy.',
+    },
+    { kind: 'paragraph', text: 'We may also share or disclose information:' },
+    {
+      kind: 'list',
+      items: [
+        'With other users, when you choose to share content or communicate with them',
         'When required by applicable law or valid legal process',
         'To investigate fraud, abuse, security incidents, or violations of our policies',
         'In connection with a merger, acquisition, business restructuring, or transfer of assets, subject to applicable law',
@@ -172,16 +208,18 @@ export const PRIVACY_POLICY: LegalDocument = {
     { kind: 'paragraph', text: 'We do not sell personal information to data brokers or advertisers.' },
 
     { kind: 'heading', text: '5. Data Storage and Security' },
-    { kind: 'paragraph', text: 'CacheCase uses technical and organizational safeguards designed to protect personal information.' },
-    { kind: 'paragraph', text: 'These may include:' },
+    {
+      kind: 'paragraph',
+      text: 'CacheCase stores its data with Supabase in the United States. We use technical and organizational safeguards designed to protect personal information, including:',
+    },
     {
       kind: 'list',
       items: [
         'Authentication and authorization controls',
-        'Restricted access to stored information',
-        'Secure network communications',
-        'Database access policies',
-        'Controlled access to stored images and files',
+        'Database access rules that limit each account to the information it is allowed to see',
+        'Private storage for collection photos, message attachments, and data exports, opened through short-lived links',
+        'Encrypted network connections',
+        'Restricted administrative access',
         'Security monitoring and operational safeguards',
       ],
     },
@@ -193,58 +231,137 @@ export const PRIVACY_POLICY: LegalDocument = {
     { kind: 'heading', text: '6. Data Retention' },
     {
       kind: 'paragraph',
-      text: 'We retain personal information and user-generated content for as long as reasonably necessary to provide our Services and fulfill legitimate operational and legal purposes.',
-    },
-    { kind: 'paragraph', text: 'When information is deleted, we take reasonable steps to remove applicable records from active systems.' },
-    {
-      kind: 'paragraph',
-      text: 'Some information may remain temporarily in backups or be retained when necessary to meet legal obligations, investigate security incidents, resolve disputes, or enforce agreements.',
+      text: 'We keep personal information while your account is active and as needed to provide the Services, and as described below. Some periods are fixed by our systems. Where no fixed period has been set yet, we say so.',
     },
     {
       kind: 'paragraph',
-      text: 'Retention periods may vary depending on the type of information and the circumstances of deletion.',
+      lead: 'Your account and content:',
+      text: 'kept until you delete them or delete your account (see section 9).',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Policy agreements and age confirmations:',
+      text: 'kept while your account exists, and deleted with your account.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Waitlist information:',
+      text: 'a waitlist record linked to your account is deleted when you delete your account. Waitlist signups that are never used to create an account are currently kept until they are deleted on request; we have not yet set a fixed retention period for them.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Item views:',
+      text: 'a record of which collector viewed which item is needed for only 30 minutes and is removed after that, usually the next time views are recorded. View totals contain no information about who viewed an item and are deleted with the item.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Download My Data archives:',
+      text: 'deleted 7 days after they are created, or earlier if you request a new archive or delete your account.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Report evidence:',
+      text: 'kept while a report is open and for at least 90 days after it is resolved. After that it becomes eligible for deletion, which our administrators carry out through a manual review process, so it may be kept longer.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Restricted images:',
+      text: 'copies of images we restrict are kept for at least 90 days after they are no longer needed for review, and then become eligible for deletion in the same way.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Moderation records:',
+      text: 'records of reports, moderation actions, and account restrictions are kept to enforce our policies and prevent repeated abuse. We have not yet set a fixed deletion period for them. If an account is deleted, these records are kept with the link to that account removed, although report evidence may still contain the content that was reported.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Legal holds and child safety:',
+      text: 'when we must preserve information for a legal reason, we keep it for the duration of the hold, which is set for up to one year at a time. Information relating to suspected child sexual exploitation may be kept for as long as needed to meet our legal obligations.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Deleted usernames:',
+      text: 'after an account is deleted, its username cannot be registered by anyone for 90 days. To enforce this we keep a protected fingerprint of the username, not the username itself, and delete it after 90 days.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Deletion records:',
+      text: 'a technical record that an account deletion was carried out is kept for 30 days after it completes. It does not include your email address or username.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'Backups:',
+      text: 'our hosting provider keeps automated backups of our database for a limited period. We also keep encrypted recovery copies of our database and stored files, made before significant updates so that we can recover from errors. Backups and recovery copies can contain information that was deleted after they were made, and are kept until they expire, are replaced, or are no longer needed. We have not yet set a fixed retention period for our recovery copies.',
     },
 
     { kind: 'heading', text: '7. Your Privacy Rights and Choices' },
-    { kind: 'paragraph', text: 'Depending on your location and applicable law, you may have rights to:' },
+    { kind: 'paragraph', text: 'Depending on your location and applicable law, you may have rights to access, correct, or delete personal information. In CacheCase you can:' },
     {
       kind: 'list',
       items: [
-        'Access personal information associated with your account',
-        'Correct or update account information',
-        'Delete certain content and personal information',
-        'Request deletion of your account',
-        'Manage information included in your profile',
+        'Download a copy of your data (see section 8)',
+        'Correct or update your profile, collections, and items',
+        'Delete content you have posted',
+        'Make collections and items private',
+        'Block other collectors',
         'Choose whether to provide an optional profile location',
-        'Exercise other privacy rights available under applicable law',
+        'Delete your account (see section 9)',
       ],
     },
     {
       kind: 'paragraph',
-      text: 'You can contact info@cachecase.com with questions or requests concerning your personal information.',
+      text: 'You can contact info@cachecase.com with questions or requests concerning your personal information, including requests to exercise rights available to you under applicable law.',
     },
     {
       kind: 'paragraph',
       text: 'We may verify your identity before completing certain requests to protect your account and information.',
     },
 
-    { kind: 'heading', text: '8. Account and Data Deletion' },
-    { kind: 'paragraph', text: 'CacheCase provides in-app options for users to delete their accounts and associated data.' },
-    { kind: 'paragraph', text: 'Users may access the available deletion options through their account settings.' },
+    { kind: 'heading', text: '8. Downloading Your Data' },
     {
       kind: 'paragraph',
-      text: 'When a user requests account or data deletion, CacheCase processes the request according to the selected option. Applicable information is removed from active systems, subject to technical limitations and legal retention requirements.',
+      text: 'You can download a copy of your data in the app under Dashboard → Account & Security → Download My Data.',
     },
     {
       kind: 'paragraph',
-      text: 'Certain information may remain temporarily in backups or be retained where required or permitted by law.',
+      text: 'The download includes your account and profile details, your collections, items, and their photos, your Grails, posts, and comments, the messages you sent and photos you attached to them, a list of your conversations, your notifications, your followers and the collectors you follow, your likes, saved content, ratings, and tags, any waitlist record linked to your account, and your policy agreements.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'Messages that other collectors sent you, and other collectors’ content, are not included. A download is available for 7 days.',
+    },
+
+    { kind: 'heading', text: '9. Deleting Your Account' },
+    {
+      kind: 'paragraph',
+      text: 'You can delete your account in the app under Dashboard → Account & Security → Delete Account. You can choose to have your account hidden immediately and deleted after 14 days, during which you can cancel by signing in, or, where offered in the app, to delete it permanently right away. Once permanent deletion begins, it cannot be cancelled or undone.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'Permanent deletion removes your account and sign-in details; your profile; your collections, items, and the photos you uploaded; your Grails, posts, comments, likes, saved content, follows, tags, and notifications; the messages you sent and their attachments; your policy agreement records; any waitlist record linked to your account; and any Download My Data archives. Copies of your items’ photos and details included in other collectors’ posts are also removed.',
+    },
+    { kind: 'paragraph', text: 'Some information remains after deletion, as described in section 6:' },
+    {
+      kind: 'list',
+      items: [
+        'Messages other collectors sent in conversations with you remain with them',
+        'Reports and moderation records, with the link to your account removed (report evidence may still contain reported content)',
+        'Information under a legal hold, or relating to child-safety matters',
+        'A protected fingerprint of your username, for 90 days',
+        'A technical record of the deletion, for 30 days',
+        'Backups and recovery copies, until they expire or are replaced',
+      ],
+    },
+    {
+      kind: 'paragraph',
+      text: 'Permanent deletion usually finishes within minutes but can take longer. Your account stays hidden until it is finished.',
     },
     {
       kind: 'paragraph',
       text: 'Users may also contact info@cachecase.com with questions or concerns regarding account or data deletion.',
     },
 
-    { kind: 'heading', text: "9. Children's Privacy" },
+    { kind: 'heading', text: "10. Children's Privacy" },
     { kind: 'paragraph', text: 'CacheCase is intended for users age 18 and older and is not directed toward minors.' },
     {
       kind: 'paragraph',
@@ -259,29 +376,29 @@ export const PRIVACY_POLICY: LegalDocument = {
       text: "Parents or guardians may contact info@cachecase.com regarding concerns about a minor's information.",
     },
 
-    { kind: 'heading', text: '10. International Data Processing' },
+    { kind: 'heading', text: '11. International Data Processing' },
     { kind: 'paragraph', text: 'CacheCase is operated from the United States.' },
     {
       kind: 'paragraph',
-      text: 'Information may be stored or processed in the United States or other locations where our service providers maintain infrastructure.',
+      text: 'Information is stored and processed in the United States, and may be processed in other locations where our service providers maintain infrastructure.',
     },
     {
       kind: 'paragraph',
       text: 'Where required by applicable law, we will use appropriate safeguards for international transfers of personal information.',
     },
 
-    { kind: 'heading', text: '11. Changes to This Privacy Policy' },
+    { kind: 'heading', text: '12. Changes to This Privacy Policy' },
     { kind: 'paragraph', text: 'We may update this Privacy Policy as our Services, technology, or legal obligations change.' },
     {
       kind: 'paragraph',
-      text: 'When changes occur, we will update the effective date displayed at the beginning of this policy and provide additional notice when required by applicable law.',
+      text: 'When changes occur, we will update the dates at the beginning of this policy and provide additional notice when required by applicable law. When the changes are significant, we may ask you to review and acknowledge the updated policy in the app before you continue using CacheCase.',
     },
     {
       kind: 'paragraph',
       text: 'Continued use of the Services following an update does not eliminate any rights or consent requirements provided by applicable law.',
     },
 
-    { kind: 'heading', text: '12. Contact Information' },
+    { kind: 'heading', text: '13. Contact Information' },
     {
       kind: 'paragraph',
       text: 'For questions about this Privacy Policy, personal information, or privacy-related requests, please contact:',

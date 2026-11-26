@@ -1,14 +1,16 @@
 import { CACHECASE_COMMUNITY_GUIDELINES_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Community Guidelines — verbatim from the revised review draft
-// ("CacheCase_Community_Guidelines_Revised_FOR_REVIEW.pdf"). Do not edit the
-// wording here; replace the whole document from the approved source.
+// CacheCase Community Guidelines — publication-ready DRAFT (not approved).
 //
-// STATUS: DRAFT. Its Effective Date and Last Updated lines still read "To be
-// assigned upon publication"; they are reproduced exactly as written. On
-// publication: set status 'published' and version to the approved
-// Effective Date (YYYY-MM-DD).
+// Revised from the review draft ("CacheCase_Community_Guidelines_Revised_FOR_REVIEW.pdf").
+// Open items for the owners are in docs/launch/legal-policy-review-items.md.
+//
+// STATUS: DRAFT. Its dates are assigned on the day it is published. Until the
+// owners approve it: status 'draft', version 'draft'. On publication: replace
+// the date lines with the real dates, set status 'published' and version to
+// the Effective Date (YYYY-MM-DD) — together with the consent versions in
+// lib/legal-policies.ts and supabase/functions/_shared/legal-policies.ts.
 
 export const COMMUNITY_GUIDELINES: LegalDocument = {
   id: 'community-guidelines',
@@ -33,7 +35,15 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
       kind: 'paragraph',
       text: 'These Community Guidelines apply to all CacheCase users and all content and activity on the platform, including profiles, collections, photographs, posts, comments, and direct messages.',
     },
-    { kind: 'paragraph', text: 'By using CacheCase, you agree to follow these Guidelines and our Terms of Service.' },
+    {
+      kind: 'paragraph',
+      text: 'CacheCase is operated by Emilio Gonzales and Thomas Viskovich and is currently an invite-only beta. These Guidelines are part of our Terms of Service. By using CacheCase, you agree to follow these Guidelines and our Terms of Service.',
+    },
+    {
+      kind: 'paragraph',
+      strong: true,
+      text: 'You must be at least 18 years old to use CacheCase, even if you receive an invitation.',
+    },
 
     { kind: 'heading', text: '1. Treat Other Collectors With Respect' },
     {
@@ -108,7 +118,10 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
       kind: 'paragraph',
       text: 'When discussing or displaying collectibles containing third-party intellectual property, do not falsely imply endorsement or affiliation.',
     },
-    { kind: 'paragraph', text: 'Rights holders can contact info@cachecase.com with infringement concerns.' },
+    {
+      kind: 'paragraph',
+      text: 'Rights holders can report infringement by emailing info@cachecase.com. Section 11 of our Terms of Service explains what a copyright notice should include and how a counter-notice works.',
+    },
 
     { kind: 'heading', text: '4. Keep CacheCase Safe for Everyone' },
     { kind: 'paragraph', text: 'CacheCase does not permit content or conduct involving:' },
@@ -146,9 +159,9 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
         'Fake giveaways or prize claims.',
         'Fraudulent collectible listings or misrepresentations.',
         'Phishing and requests for login credentials.',
-        'Impersonating customer support or platform administrators.',
+        'Impersonating customer support, platform administrators, or other collectors.',
         'Promoting known counterfeit goods as authentic.',
-        'Deceptive payment requests.',
+        'Deceptive payment requests, or requests for payment for items you do not have or do not intend to send.',
         'Attempts to obtain private information through fraud.',
         'Using CacheCase messages to coordinate scams.',
       ],
@@ -258,8 +271,12 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
         'Do not submit knowingly false or malicious reports.',
       ],
     },
-    { kind: 'paragraph', text: "Reports are reviewed through CacheCase's moderation process." },
+    { kind: 'paragraph', text: 'Reports are reviewed by CacheCase administrators.' },
     { kind: 'paragraph', text: 'A report does not automatically mean the reported user violated a rule.' },
+    {
+      kind: 'paragraph',
+      text: 'We cannot promise that every report will be reviewed within a particular time, or that we will be able to tell you the outcome of a report.',
+    },
     { kind: 'paragraph', text: 'For safety concerns or additional help, contact:' },
     { kind: 'paragraph', strong: true, text: 'info@cachecase.com' },
     {
@@ -313,7 +330,7 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
     { kind: 'paragraph', text: 'Relevant evidence may be preserved under applicable legal-hold and retention requirements.' },
     {
       kind: 'paragraph',
-      text: 'Any child-safety reporting and preservation process must comply with applicable law and approved operating procedures.',
+      text: 'Where the law requires it, CacheCase will report child sexual exploitation to the appropriate authorities or designated reporting organizations.',
     },
 
     { kind: 'heading', text: '14. Appeals and Incorrect Decisions' },
@@ -343,6 +360,10 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
     { kind: 'paragraph', text: 'Serious or repeated violations may result in longer restrictions or indefinite suspension.' },
     {
       kind: 'paragraph',
+      text: 'Accounts that belong to someone under 18 may be restricted or removed, because CacheCase is only for adults.',
+    },
+    {
+      kind: 'paragraph',
       text: 'Particularly serious behavior—including child exploitation, credible threats, serious fraud, and deliberate attempts to evade security controls—may warrant immediate action.',
     },
     {
@@ -358,6 +379,10 @@ export const COMMUNITY_GUIDELINES: LegalDocument = {
     { kind: 'paragraph', text: 'The latest version will be available at:' },
     { kind: 'paragraph', strong: true, text: 'https://cachecase.com/community-guidelines' },
     { kind: 'paragraph', text: 'When appropriate or legally required, we will provide notice of material changes.' },
+    {
+      kind: 'paragraph',
+      text: 'We may ask you to review and accept updated Guidelines in the app before you continue using CacheCase.',
+    },
 
     { kind: 'heading', text: '17. Contact CacheCase' },
     { kind: 'paragraph', text: 'For community concerns, moderation questions, or appeals:' },

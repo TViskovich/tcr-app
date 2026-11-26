@@ -1,16 +1,18 @@
 import { CACHECASE_TERMS_OF_SERVICE_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Terms of Service — verbatim from the revised review draft
-// ("CacheCase_Terms_of_Service_Revised_FOR_REVIEW.pdf"). Do not edit the
-// wording here; replace the whole document from the approved source.
+// CacheCase Terms of Service — publication-ready DRAFT (not approved).
 //
-// STATUS: DRAFT. Its Effective Date and Last Updated lines still read "To be
-// assigned upon publication", and the revised sections 11 (copyright
-// complaints), 15 (limitation of liability) and 17 (governing law) have not
-// been through legal review. On publication: set status 'published' and
-// version to the approved Effective Date (YYYY-MM-DD), together with the
-// consent version in lib/legal-policies.ts and
+// Revised from the review draft ("CacheCase_Terms_of_Service_Revised_FOR_REVIEW.pdf").
+// Sections 10, 11, 15, 17 and 18 contain PROPOSED legal language that needs a
+// qualified attorney's approval before publication; the questions for counsel
+// are in docs/launch/legal-policy-review-items.md.
+//
+// STATUS: DRAFT. Its dates are assigned on the day it is published. Until the
+// owners and counsel approve it: status 'draft', version 'draft'. On
+// publication: replace the date lines with the real dates, set status
+// 'published' and version to the Effective Date (YYYY-MM-DD) — together with
+// the consent versions in lib/legal-policies.ts and
 // supabase/functions/_shared/legal-policies.ts.
 
 export const TERMS_OF_SERVICE: LegalDocument = {
@@ -24,15 +26,15 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     { kind: 'paragraph', text: 'Welcome to CacheCase.' },
     {
       kind: 'paragraph',
-      text: 'These Terms of Service ("Terms") govern your access to and use of CacheCase, including the CacheCase mobile application, related websites, and associated services (collectively, the "Service").',
+      text: 'These Terms of Service ("Terms") govern your access to and use of CacheCase, including the CacheCase mobile application, related websites, and associated services (collectively, the "Service"). In these Terms, "you" means the person using the Service.',
     },
     {
       kind: 'paragraph',
-      text: 'CacheCase is operated by Emilio Gonzales and Thomas Viskovich (collectively, "CacheCase," "we," "our," or "us").',
+      text: 'CacheCase is operated by Emilio Gonzales and Thomas Viskovich (collectively, "CacheCase," "we," "our," or "us"). CacheCase is not a separately incorporated company; it is operated by them as individuals.',
     },
     {
       kind: 'paragraph',
-      text: 'By creating an account or using CacheCase, you agree to these Terms, our Privacy Policy, and our Community Guidelines.',
+      text: 'By creating an account or using CacheCase, you agree to these Terms and to our Community Guidelines, which are part of these Terms, and you acknowledge our Privacy Policy, which explains how we handle your information.',
     },
     { kind: 'paragraph', text: 'If you do not agree, you may not use the Service.' },
 
@@ -52,6 +54,10 @@ export const TERMS_OF_SERVICE: LegalDocument = {
         'Manage account information, request data exports, and delete accounts.',
       ],
     },
+    {
+      kind: 'paragraph',
+      text: 'CacheCase is currently an invite-only beta. Features may be incomplete, may change, and may not always work as expected. Registry and ownership-transfer features are not available during the beta.',
+    },
     { kind: 'paragraph', text: 'CacheCase may add, change, restrict, or discontinue functionality as the Service develops.' },
     { kind: 'paragraph', text: 'Features not currently made available in the application are not guaranteed to become available.' },
 
@@ -62,7 +68,15 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'You must meet the minimum eligibility requirements applicable to the Service and have the legal capacity to agree to these Terms.',
+      text: 'You must also be able to form a binding agreement with us and must not be prohibited from using the Service under applicable law.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'Accounts can be created only with a valid invitation. Each invitation is tied to the email address it was sent to and can be used only once.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'When you create an account, and when we ask you to accept updated policies, you must confirm that you are at least 18 years old.',
     },
     { kind: 'paragraph', text: 'You agree to:' },
     {
@@ -80,8 +94,10 @@ export const TERMS_OF_SERVICE: LegalDocument = {
       kind: 'paragraph',
       text: 'You are responsible for activity occurring through your account, except where responsibility rests with CacheCase or another party under applicable law.',
     },
-    { kind: 'paragraph', text: 'We may restrict or terminate accounts that violate these Terms or the Community Guidelines.' },
-    { kind: 'paragraph', text: 'Invitations or access approvals do not override these requirements.' },
+    {
+      kind: 'paragraph',
+      text: 'We may restrict or terminate accounts that violate these Terms or the Community Guidelines, including accounts that belong to someone under 18.',
+    },
 
     { kind: 'heading', text: '3. Acceptable Use' },
     { kind: 'paragraph', text: 'CacheCase is intended to be a respectful community for collectors.' },
@@ -143,7 +159,7 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'When you delete content or your account, CacheCase will cease using the content as provided in our Privacy Policy, subject to lawful retention, moderation evidence, technical backups, and other applicable exceptions.',
+      text: 'When you delete content or your account, we will stop using that content as described in our Privacy Policy, subject to the exceptions described there and in section 10.',
     },
     {
       kind: 'paragraph',
@@ -190,11 +206,11 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'You understand that information you publish publicly may be viewed, copied, or shared by other users, even after you remove it.',
+      text: 'You understand that information you publish publicly may be viewed, copied, or shared by other users, and by people who are not signed in, even after you remove it.',
     },
     {
       kind: 'paragraph',
-      text: 'Direct messages are intended for their participants, but they remain subject to applicable Service security measures, reporting mechanisms, moderation investigations, lawful requests, and our Privacy Policy.',
+      text: 'Direct messages are intended for their participants, but they remain subject to applicable Service security measures, reporting mechanisms, moderation investigations, lawful requests, and our Privacy Policy. If a message is reported, a copy of it is kept with the report and may be reviewed by CacheCase.',
     },
     { kind: 'paragraph', strong: true, text: 'Do not assume CacheCase direct messages are end-to-end encrypted.' },
     {
@@ -228,7 +244,7 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'CacheCase may use automated technical processes to assist with enforcement, but decisions requiring administrator approval will follow the applicable review controls.',
+      text: 'Moderation decisions are made by CacheCase administrators. Some actions, such as restoring certain restricted content or permanently deleting retained evidence, require approval by more than one administrator.',
     },
     {
       kind: 'paragraph',
@@ -236,7 +252,7 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'We do not guarantee that every violation will be detected immediately or that all objectionable content will be prevented from appearing.',
+      text: 'We do not guarantee that every violation will be detected or reviewed within a particular time, or that all objectionable content will be prevented from appearing.',
     },
 
     { kind: 'heading', text: '8. Child Safety and Serious Violations' },
@@ -255,7 +271,7 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     { kind: 'paragraph', text: 'Sensitive evidence may be subject to special preservation requirements and restrictions.' },
     {
       kind: 'paragraph',
-      text: "Specific preservation periods, reporting obligations, and evidence-handling procedures will be governed by applicable law and CacheCase's approved retention policies.",
+      text: 'Preservation periods, reporting obligations, and evidence-handling procedures are governed by applicable law and are described in our Privacy Policy.',
     },
 
     { kind: 'heading', text: '9. Content Removal and Appeals' },
@@ -281,15 +297,15 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     { kind: 'heading', text: '10. Account Deletion and Data Export' },
     {
       kind: 'paragraph',
-      text: 'CacheCase provides in-app mechanisms to request an export of eligible account data and request account deletion.',
+      text: 'You can download a copy of your data, and delete your account, in the app under Dashboard → Account & Security.',
     },
     {
       kind: 'paragraph',
-      text: 'Under the currently implemented account-deletion process, a deletion request may enter a pending period before permanent deletion. An immediate-deletion option may be available when the necessary backend service is operational.',
+      text: 'When you delete your account, you can choose to have it hidden immediately and deleted after 14 days, during which you can cancel the deletion, or, where offered in the app, to delete it permanently right away. Once permanent deletion begins, it cannot be cancelled or undone.',
     },
     {
       kind: 'paragraph',
-      text: 'Deleting an account removes or de-identifies applicable account information and User Content according to our Privacy Policy and operational retention rules.',
+      text: 'Deleting your account removes your account information and the User Content you created, as described in our Privacy Policy.',
     },
     {
       kind: 'paragraph',
@@ -298,54 +314,72 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'Certain records may be retained when legally required or reasonably necessary for permitted purposes, including:',
+      text: 'Certain records may be kept after deletion when legally required or reasonably necessary, including:',
     },
     {
       kind: 'list',
       items: [
-        'Reports and moderation evidence.',
+        'Reports and moderation records, with the link to your account removed.',
         'Records subject to legal holds.',
         'Information relevant to child-safety investigations.',
-        'Security and audit records.',
-        'Records needed to establish that an account-deletion request was processed.',
-        'Technical backups during their applicable retention periods.',
+        'A record that your account deletion was carried out.',
+        'Backups and recovery copies, until they expire or are replaced.',
+        'Messages that other collectors sent in conversations with you, which remain with them.',
       ],
     },
-    {
-      kind: 'paragraph',
-      text: 'These exceptions, their purposes, and applicable retention periods must be accurately described in the published Privacy Policy.',
-    },
+    { kind: 'paragraph', text: 'Our Privacy Policy describes these records and how long they are kept.' },
     {
       kind: 'paragraph',
       text: 'Account deletion does not automatically cancel legal obligations or authorize the destruction of evidence subject to lawful preservation requirements.',
     },
 
     { kind: 'heading', text: '11. Intellectual-Property Complaints' },
-    { kind: 'paragraph', text: 'CacheCase respects intellectual-property rights.' },
+    { kind: 'paragraph', text: 'CacheCase respects intellectual-property rights and expects users to do the same.' },
     {
       kind: 'paragraph',
-      text: 'If you believe content available through CacheCase infringes your copyright or other intellectual-property rights, contact:',
+      text: 'If you believe content on CacheCase infringes your copyright, send a written notice to info@cachecase.com with the subject line "Copyright Notice". Your notice should include:',
     },
-    { kind: 'paragraph', strong: true, text: 'info@cachecase.com' },
-    { kind: 'paragraph', text: 'Include:' },
     {
       kind: 'list',
       items: [
-        'Identification of the material at issue.',
-        'The location of the allegedly infringing content.',
-        'An explanation of your ownership or authorization.',
-        'Contact information through which we may respond.',
-        'Any additional statements required under applicable law.',
+        'Your physical or electronic signature.',
+        'Identification of the copyrighted work you believe has been infringed.',
+        'Identification of the material you believe is infringing and where it appears on CacheCase, with enough detail for us to find it.',
+        'Your name, mailing address, telephone number, and email address.',
+        'A statement that you have a good-faith belief that the use of the material is not authorized by the copyright owner, its agent, or the law.',
+        'A statement that the information in your notice is accurate and, under penalty of perjury, that you are the copyright owner or are authorized to act on the owner’s behalf.',
       ],
     },
     {
       kind: 'paragraph',
-      text: 'CacheCase may remove or restrict allegedly infringing material while reviewing an appropriate complaint.',
+      text: 'We may remove or restrict access to the material while we review a notice, and we will make reasonable efforts to tell the user who posted it.',
     },
-    { kind: 'paragraph', text: 'Repeat infringement may result in account restrictions or termination.' },
     {
       kind: 'paragraph',
-      text: 'We will review copyright complaints and provide any applicable notice, counter-notification, or other procedures required by law. Please include the information reasonably necessary for us to identify the material and evaluate the complaint.',
+      text: 'If your content was removed because of a copyright notice and you believe this was a mistake or misidentification, you may send a counter-notice to info@cachecase.com with the subject line "Copyright Counter-Notice". Your counter-notice should include:',
+    },
+    {
+      kind: 'list',
+      items: [
+        'Your physical or electronic signature.',
+        'Identification of the material that was removed and where it appeared before it was removed.',
+        'A statement, under penalty of perjury, that you have a good-faith belief that the material was removed as a result of mistake or misidentification.',
+        'Your name, address, and telephone number.',
+        'A statement that you consent to the jurisdiction of the federal court for the judicial district in which your address is located (or, if your address is outside the United States, any judicial district in which CacheCase may be found), and that you will accept service of process from the person who submitted the original notice or that person’s agent.',
+      ],
+    },
+    {
+      kind: 'paragraph',
+      text: 'After we receive a valid counter-notice, we may restore the material unless the person who submitted the original notice tells us that they have filed a court action to stop the alleged infringement.',
+    },
+    { kind: 'paragraph', text: 'Submitting a notice or counter-notice that you know is false may make you liable for damages.' },
+    {
+      kind: 'paragraph',
+      text: 'We may restrict or terminate the accounts of users who repeatedly infringe intellectual-property rights.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'For other intellectual-property concerns, such as trademark issues, contact info@cachecase.com with a description of the issue.',
     },
 
     { kind: 'heading', text: '12. Service Availability and Changes' },
@@ -399,13 +433,16 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     { kind: 'heading', text: '15. Limitation of Liability' },
     {
       kind: 'paragraph',
-      text: 'To the maximum extent permitted by applicable law, CacheCase and its applicable officers, employees, and service providers will not be liable for indirect, incidental, special, consequential, or punitive damages arising from use of the Service.',
+      text: 'CacheCase is provided free of charge during the beta.',
     },
     {
       kind: 'paragraph',
-      text: 'Nothing in this section excludes or limits liability where exclusion or limitation is prohibited by applicable law.',
+      text: 'To the fullest extent permitted by applicable law, we will not be liable for any indirect, incidental, special, consequential, or punitive damages, or for any loss of profits, data, or goodwill, arising out of or related to your use of, or inability to use, the Service.',
     },
-    { kind: 'paragraph', text: 'Nothing in these Terms limits liability where doing so would be unlawful.' },
+    {
+      kind: 'paragraph',
+      text: 'Nothing in these Terms excludes or limits liability that cannot be excluded or limited under applicable law, including liability for fraud, gross negligence, willful misconduct, or death or personal injury caused by negligence.',
+    },
 
     { kind: 'heading', text: '16. Changes to These Terms' },
     {
@@ -414,22 +451,42 @@ export const TERMS_OF_SERVICE: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'We will update the effective or revision date and provide additional notice or seek renewed agreement when required by law or when changes are sufficiently material.',
+      text: 'We will update the dates at the beginning of these Terms and provide additional notice or seek renewed agreement when required by law or when changes are sufficiently material.',
+    },
+    {
+      kind: 'paragraph',
+      text: 'When we ask for renewed agreement, you will need to review and accept the updated Terms and Community Guidelines, acknowledge the updated Privacy Policy, and confirm that you are at least 18 years old in the app before you can continue using CacheCase. Until you do, you can still download your data or delete your account.',
     },
     { kind: 'paragraph', text: 'Continued use after legally effective changes may constitute acceptance where permitted.' },
 
     { kind: 'heading', text: '17. Governing Law and Disputes' },
     {
       kind: 'paragraph',
-      text: 'The laws and courts applicable to any dispute will be determined under applicable law, including any mandatory consumer-protection rules. These Terms do not designate an exclusive court or require arbitration.',
+      text: 'These Terms are governed by the laws of the State of Nevada, United States, without regard to its conflict-of-law rules. If you live outside Nevada, you keep any protections that the law of your place of residence gives you and that cannot be waived by agreement.',
     },
     {
       kind: 'paragraph',
-      text: 'These Terms are subject to applicable law, including mandatory consumer protections that cannot be waived by agreement.',
+      text: 'If you have a dispute with CacheCase, please contact us first at info@cachecase.com so that we can try to resolve it informally.',
     },
-    { kind: 'paragraph', text: 'These Terms contain no mandatory arbitration agreement or class-action waiver.' },
+    {
+      kind: 'paragraph',
+      text: 'A dispute that cannot be resolved informally may be brought in the state or federal courts located in Nevada, unless the law of your place of residence gives you the right to bring it in the courts where you live. Either party may bring an individual claim in small-claims court if it qualifies.',
+    },
+    { kind: 'paragraph', text: 'These Terms do not require arbitration and do not include a class-action waiver.' },
 
-    { kind: 'heading', text: '18. Contact' },
+    { kind: 'heading', text: '18. General Terms' },
+    {
+      kind: 'paragraph',
+      text: 'These Terms, including the Community Guidelines, are the entire agreement between you and CacheCase about the Service.',
+    },
+    { kind: 'paragraph', text: 'If any part of these Terms is found to be unenforceable, the rest remains in effect.' },
+    {
+      kind: 'paragraph',
+      text: 'If we do not enforce a provision of these Terms, that is not a waiver of our right to enforce it later.',
+    },
+    { kind: 'paragraph', text: 'You may not transfer your account or your rights under these Terms to anyone else.' },
+
+    { kind: 'heading', text: '19. Contact' },
     { kind: 'paragraph', text: 'For questions about these Terms, moderation decisions, or the Service:' },
     { kind: 'paragraph', strong: true, text: 'CacheCase' },
     { kind: 'paragraph', text: 'Operated by: Emilio Gonzales and Thomas Viskovich' },

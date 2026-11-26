@@ -92,7 +92,7 @@ If the website and the app ever disagree, the check in step 8 fails. Fix the web
 - The Terms, Privacy and Guidelines versions must be identical in the bundled documents, `lib/legal-policies.ts`, `supabase/functions/_shared/legal-policies.ts` and, once activated, `private.policy_requirements`. Unit tests and `check-policy-release.ts` enforce the first three; the activation SQL that `check-policy-release.ts` prints uses the same values.
 - A sign-up records exactly the versions the app sent, and only if they equal the server's and any active requirement.
 - An existing account acknowledges exactly the required versions. The app sends the versions it bundles; if they don't match, it asks the person to update the app first.
-- **Changing a version later forces an app update.** Builds that send the previous version are refused with `consent_outdated`. Ship the new build and the new edge function together, and expire older TestFlight builds.
+- **Changing a version later forces an app update.** Builds that send the previous version are refused with `consent_outdated`. Follow the order in section 4: migrations (if any), then the matching TestFlight build, then the edge function, a sign-up smoke test, expiry of older builds, and only then a new activation row.
 
 ## 4. Production rollout: migrations, edge function and activation
 

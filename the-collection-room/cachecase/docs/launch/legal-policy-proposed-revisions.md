@@ -1,6 +1,6 @@
 # Proposed revisions to the review drafts (for owner and legal approval)
 
-**Status:** PROPOSED, not applied. The app still bundles the review drafts (`*_Revised_FOR_REVIEW.pdf`) word for word, all three marked `draft`. Nothing here is approved, published, or legal advice.
+**Status:** SUPERSEDED. The editorial changes below have been applied to the bundled drafts. Open items are tracked in `legal-policy-review-items.md`. Kept for history.
 
 Each change is tagged:
 

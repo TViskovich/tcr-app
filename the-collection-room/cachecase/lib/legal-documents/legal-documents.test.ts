@@ -34,20 +34,20 @@ const headings = (d: typeof PRIVACY_POLICY) => d.blocks.filter((b) => b.kind ===
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // ── Completeness ───────────────────────────────────────────────────────────
-// Word counts of the source documents (the revised review drafts:
-// *_Revised_FOR_REVIEW.pdf). A change here means the bundled text changed: replace
-// the whole document from its new source and update these together.
+// Word counts of the bundled drafts (revised from *_Revised_FOR_REVIEW.pdf; see
+// docs/launch/legal-policy-review-items.md). A change here means the bundled
+// text changed: review the change and update these together.
 test('each document is complete: the source word count, nothing truncated', () => {
-  assert.equal(words(PRIVACY_POLICY), 1237, 'Privacy Policy');
-  assert.equal(words(TERMS_OF_SERVICE), 2036, 'Terms of Service');
-  assert.equal(words(COMMUNITY_GUIDELINES), 1619, 'Community Guidelines');
+  assert.equal(words(PRIVACY_POLICY), 2577, 'Privacy Policy');
+  assert.equal(words(TERMS_OF_SERVICE), 2742, 'Terms of Service');
+  assert.equal(words(COMMUNITY_GUIDELINES), 1763, 'Community Guidelines');
 });
 
 test('every numbered section is present, in order', () => {
   const numbered = (d: typeof PRIVACY_POLICY) => headings(d).filter((h) => /^\d+\. /.test(h)).map((h) => Number(h.split('.')[0]));
   const seq = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
-  assert.deepEqual(numbered(PRIVACY_POLICY), seq(12));
-  assert.deepEqual(numbered(TERMS_OF_SERVICE), seq(18));
+  assert.deepEqual(numbered(PRIVACY_POLICY), seq(13));
+  assert.deepEqual(numbered(TERMS_OF_SERVICE), seq(19));
   assert.deepEqual(numbered(COMMUNITY_GUIDELINES), seq(17));
 });
 
@@ -88,14 +88,15 @@ test('a published document has a real Effective Date that is its version, and no
   }
 });
 
-test('the revised Privacy Policy keeps its source date line but is not treated as published under it', () => {
-  // The review draft still reads "Effective Date: November 11, 2026" — the
-  // date of the earlier published version. The revision changes eligibility
-  // (18+), contacts and the Registry wording, so that date is not assumed to
-  // be its effective date: it stays a draft until a date is approved.
-  assert.deepEqual(PRIVACY_POLICY.dateLines, ['Effective Date: November 11, 2026']);
-  assert.equal(PRIVACY_POLICY.status, 'draft');
-  assert.equal(PRIVACY_POLICY.version, 'draft');
+test('every draft carries both date lines, unassigned (no invented dates)', () => {
+  // The earlier published Privacy Policy was dated November 11, 2026; the
+  // revision is material, so it gets a new date on the day it is published.
+  for (const d of Object.values(LEGAL_DOCUMENTS)) {
+    assert.deepEqual(d.dateLines, ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'], d.id);
+    assert.equal(d.status, 'draft', d.id);
+    assert.equal(d.version, 'draft', d.id);
+  }
+  assert.doesNotMatch(documentText(PRIVACY_POLICY).join('\n'), /November 11, 2026/);
 });
 
 test('a document with placeholders is marked draft (never presented as final)', () => {
@@ -110,7 +111,7 @@ test('a document with placeholders is marked draft (never presented as final)', 
 test('the drafts’ outstanding placeholders are exactly the known ones', () => {
   assert.deepEqual(documentPlaceholders(TERMS_OF_SERVICE), ['To be assigned upon publication']);
   assert.deepEqual(documentPlaceholders(COMMUNITY_GUIDELINES), ['To be assigned upon publication']);
-  assert.deepEqual(documentPlaceholders(PRIVACY_POLICY), []);
+  assert.deepEqual(documentPlaceholders(PRIVACY_POLICY), ['To be assigned upon publication']);
 });
 
 test('placeholder detection catches every drafting form used so far', () => {
@@ -129,20 +130,35 @@ test('confirmed policy decisions are reflected in all three documents', () => {
   assert.match(text(PRIVACY_POLICY), /CacheCase is intended for users age 18 and older and is not directed toward minors\./);
   assert.doesNotMatch(text(PRIVACY_POLICY), /under 13/);
   assert.doesNotMatch(text(TERMS_OF_SERVICE), /Proposed launch policy/);
+  assert.match(text(COMMUNITY_GUIDELINES), /You must be at least 18 years old to use CacheCase/);
+  // Drafting instructions and claims we cannot back are gone.
+  const all = Object.values(LEGAL_DOCUMENTS).map(text).join('\n');
+  assert.doesNotMatch(all, /must be accurately described in the published Privacy Policy/);
+  assert.doesNotMatch(all, /approved operating procedures/);
+  assert.doesNotMatch(all, /officers|employees/i, 'two individual operators: no officers or employees');
+  assert.doesNotMatch(all, /designated agent|registered agent/i, 'no DMCA agent has been registered');
+  for (const line of all.split('\n').filter((l) => /end-to-end encrypted/.test(l))) {
+    assert.match(line, /not end-to-end encrypted|Do not assume/, `encryption may only be disclaimed: ${line}`);
+  }
+  assert.match(text(TERMS_OF_SERVICE), /Do not assume CacheCase direct messages are end-to-end encrypted\./);
+  // Governing law is the owners' proposal (subject to legal review).
+  assert.match(text(TERMS_OF_SERVICE), /governed by the laws of the State of Nevada/);
   // Child-safety protections are kept.
   assert.match(text(TERMS_OF_SERVICE), /8\. Child Safety and Serious Violations/);
   assert.match(text(COMMUNITY_GUIDELINES), /CacheCase has zero tolerance for child sexual exploitation and abuse\./);
   // Operators: the two named individuals, consistently; no invented entity.
-  for (const d of [PRIVACY_POLICY, TERMS_OF_SERVICE]) assert.match(text(d), /Emilio Gonzales and Thomas Viskovich/);
+  for (const d of [PRIVACY_POLICY, TERMS_OF_SERVICE, COMMUNITY_GUIDELINES]) assert.match(text(d), /Emilio Gonzales and Thomas Viskovich/);
   assert.doesNotMatch(Object.values(LEGAL_DOCUMENTS).map(text).join('\n'), /\bLLC\b|\bInc\.|\[LEGAL (ENTITY )?NAME/);
   // One public contact address everywhere.
   for (const d of Object.values(LEGAL_DOCUMENTS)) {
-    const emails = [...new Set(text(d).match(/[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [])];
+    const emails = [...new Set(text(d).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])];
     assert.deepEqual(emails, ['info@cachecase.com'], d.id);
   }
   // Registry is not described as currently available.
-  for (const line of documentText(PRIVACY_POLICY).filter((l) => /registry/i.test(l))) {
-    assert.match(line, /if and when registry functionality is (made )?available/, line);
+  for (const d of Object.values(LEGAL_DOCUMENTS)) {
+    for (const line of documentText(d).filter((l) => /registry/i.test(l))) {
+      assert.match(line, /not available during the beta|if and when registry functionality is (made )?available/, `${d.id}: ${line}`);
+    }
   }
 });
 
