@@ -125,11 +125,16 @@ export const PRIVACY_POLICY: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'We do not currently use separate third-party analytics or crash-reporting platforms such as Firebase Analytics, Sentry, or PostHog.',
+      text: 'The CacheCase app does not currently use third-party analytics or crash-reporting platforms such as Firebase Analytics, Sentry, or PostHog.',
     },
     {
       kind: 'paragraph',
       text: 'If you test CacheCase through Apple’s TestFlight, Apple may provide us with crash reports and any feedback, including screenshots, that you choose to submit.',
+    },
+    { kind: 'subheading', text: 'Website Visits' },
+    {
+      kind: 'paragraph',
+      text: 'Our website, cachecase.com, is hosted by Framer. When you visit it, Framer’s built-in website analytics provide us with information about how the website is used, including pages viewed, visitor counts, the websites that referred visitors, device categories (such as mobile or desktop), and approximate geographic location. Framer also processes technical information, such as IP addresses, as needed to deliver and analyze the website. We have not added any other tracking scripts to the website. Framer’s handling of this information, including any use of cookies or similar technologies, is also described in Framer’s own privacy policy.',
     },
     { kind: 'subheading', text: 'Support Communications' },
     {
@@ -147,6 +152,7 @@ export const PRIVACY_POLICY: LegalDocument = {
         'Store and display your collections, items, profile, posts, and other content',
         'Enable social interactions and direct messaging',
         'Show item owners how many views their items have received',
+        'Understand how our website is used',
         'Send account and service emails, such as waitlist confirmations, invitations, and password-reset codes',
         'Provide customer support',
         'Investigate reports and enforce our Terms of Service and Community Guidelines',
@@ -185,10 +191,14 @@ export const PRIVACY_POLICY: LegalDocument = {
     {
       kind: 'list',
       items: [
-        'Supabase, which provides account authentication, our database, file storage, and server functions, and sends account emails such as password-reset codes',
-        'Resend, which sends emails such as waitlist confirmations and invitations',
-        'Framer, which hosts the CacheCase website, including the waitlist form',
+        'Supabase, which provides account authentication, our database, file storage, and server functions',
+        'Resend, which delivers our emails: account emails from our authentication system, such as password-reset codes, and emails such as waitlist confirmations and invitations',
+        'Framer, which hosts the CacheCase website, including the waitlist form, and provides its built-in website analytics',
       ],
+    },
+    {
+      kind: 'paragraph',
+      text: 'Account emails, such as password-reset codes, are sent from no-reply@cachecase.com. That address does not receive replies; please contact info@cachecase.com instead.',
     },
     { kind: 'paragraph', text: 'These providers process information on our behalf, as needed to provide their services to us.' },
     {
@@ -291,7 +301,7 @@ export const PRIVACY_POLICY: LegalDocument = {
     {
       kind: 'paragraph',
       lead: 'Backups:',
-      text: 'our hosting provider keeps automated backups of our database for a limited period. We also keep encrypted recovery copies of our database and stored files, made before significant updates so that we can recover from errors. Backups and recovery copies can contain information that was deleted after they were made, and are kept until they expire, are replaced, or are no longer needed. We have not yet set a fixed retention period for our recovery copies.',
+      text: 'our hosting provider keeps automated backups of our database for a limited period. We also keep encrypted recovery copies of our database and stored files, made before significant updates so that we can recover from errors. Our recovery copies do not currently expire or get deleted automatically, and we have not yet set a fixed retention period for them; they are kept until we delete them. Backups and recovery copies can contain information that was changed or deleted after they were made, including information from accounts that have since been deleted.',
     },
 
     { kind: 'heading', text: '7. Your Privacy Rights and Choices' },
@@ -349,8 +359,12 @@ export const PRIVACY_POLICY: LegalDocument = {
         'Information under a legal hold, or relating to child-safety matters',
         'A protected fingerprint of your username, for 90 days',
         'A technical record of the deletion, for 30 days',
-        'Backups and recovery copies, until they expire or are replaced',
+        'Information in backups and recovery copies made before your account was deleted, until those copies are deleted',
       ],
+    },
+    {
+      kind: 'paragraph',
+      text: 'Deleting your account does not immediately remove your information from existing backups and recovery copies.',
     },
     {
       kind: 'paragraph',

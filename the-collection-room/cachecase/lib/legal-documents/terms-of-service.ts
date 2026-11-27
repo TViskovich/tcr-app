@@ -323,7 +323,7 @@ export const TERMS_OF_SERVICE: LegalDocument = {
         'Records subject to legal holds.',
         'Information relevant to child-safety investigations.',
         'A record that your account deletion was carried out.',
-        'Backups and recovery copies, until they expire or are replaced.',
+        'Information in backups and recovery copies made before your account was deleted. Our recovery copies currently have no fixed or automatically enforced expiration period, and deleting your account does not immediately remove information from them.',
         'Messages that other collectors sent in conversations with you, which remain with them.',
       ],
     },

@@ -8,7 +8,7 @@ This document replaces `legal-policy-proposed-revisions.md` as the working list.
 
 | Document | Before | Now |
 |---|---|---|
-| Privacy Policy | 12 sections, ~1,240 words; no retention periods; only an "Effective Date: November 11, 2026" line; Resend, Framer, the waitlist, item views and policy agreements not disclosed | 13 sections, ~2,580 words. Adds: waitlist and invitations, policy agreements and age confirmation, item views, photo metadata, reports/blocks/moderation records, "What Others Can See" (including the Grails exception and public image files), named providers (Supabase, Resend, Framer; Apple separately), US storage, a retention section with the real periods, Download My Data contents, the 14-day and delete-now deletion paths and what remains afterwards. Both date lines, unassigned. |
+| Privacy Policy | 12 sections, ~1,240 words; no retention periods; only an "Effective Date: November 11, 2026" line; Resend, Framer, the waitlist, item views and policy agreements not disclosed | 13 sections, ~2,750 words. Adds: waitlist and invitations, policy agreements and age confirmation, item views, photo metadata, reports/blocks/moderation records, website visits (Framer analytics), "What Others Can See" (including the Grails exception and public image files), named providers (Supabase, Resend, Framer; Apple separately), the auth email sender, US storage, a retention section with the real periods (recovery copies: no automatic expiry), Download My Data contents, the 14-day and delete-now deletion paths and what remains afterwards (including backups). Both date lines, unassigned. |
 | Terms of Service | 18 sections; §10 contained a note to the drafter; §11 had no notice procedure; §15 mentioned "officers, employees" and had no clear structure; §17 named no law | 19 sections. Intro defines "you" and states that the operators are individuals with no incorporated company. §1 states invite-only beta, Registry unavailable. §2 adds single-use, email-bound invitations and the 18+ confirmation. §6 says reported messages are kept with the report. §7 describes human, multi-administrator moderation and makes no review-time promise. §10 describes the real deletion options and replaces the drafting note. §11 adds notice and counter-notice procedures (no agent is claimed). §15 is a no-cap liability exclusion with mandatory carve-outs. §16 describes in-app re-acceptance. §17 Nevada law, informal resolution first, courts and small claims, no arbitration. New §18 General Terms. §19 Contact. |
 | Community Guidelines | 17 sections; no age rule; §13 contained "must comply with … approved operating procedures" (a drafting note) | 17 sections. Intro names the operators, says the beta is invite-only, makes the Guidelines part of the Terms, and states the 18+ rule. Impersonation of other collectors and fake payment requests are added. §3 points to the copyright procedure in Terms §11. §10 makes no review-time or outcome promise. §13 states the reporting duty plainly. §15 covers under-18 accounts. §16 covers in-app re-acceptance. |
 
@@ -30,7 +30,21 @@ The required sentences are kept word for word: the Terms 18+ sentence, Privacy �
 | Reportable content: profiles, posts, comments, messages, collection items, folders | `20261114120000_add_content_reports.sql` |
 | Grails showcase items appear on the profile even when private; avatars and post images are in public buckets | Grails RLS, storage bucket config |
 | Supabase (us-east-1), Resend for waitlist and invitation emails, Framer for cachecase.com | project config, `_shared/resend.ts`, `server: Framer` header |
-| No third-party analytics or crash SDKs | `package.json` |
+| No third-party analytics or crash SDKs **in the app** | `package.json` |
+
+### Facts verified by the owners (2026-11-27, outside the repository)
+
+| Statement in the Privacy Policy draft | Verified fact |
+|---|---|
+| §4: Supabase provides authentication; Resend delivers account emails such as password-reset codes | Supabase Auth handles authentication; Resend delivers authentication and password-reset emails through Supabase's custom SMTP configuration |
+| §4: account emails come from no-reply@cachecase.com, which takes no replies | The authentication sender is no-reply@cachecase.com |
+| §1 "Website Visits", §2, §4: Framer hosts cachecase.com and its built-in analytics report pageviews, visitor counts, referrals, device categories and approximate geography; no other tracking scripts | Framer hosts cachecase.com; its built-in analytics are active and report those categories; no custom tracking scripts are installed |
+| §1: the app (not the website) uses no third-party analytics | As above, plus `package.json` |
+| §6: recovery copies do not expire or get deleted automatically; no fixed period set | Operator recovery copies have no enforced automatic expiration. Daily retention monitoring runs in **report-only** mode (it deletes nothing). The three legitimate recovery points pass integrity-seal verification. |
+| §6, §9: deletion does not immediately remove information from existing backups and recovery copies | Account deletion does not purge existing backup copies |
+| **Terms §10** (same facts): recovery copies may hold pre-deletion information, have no fixed or automatically enforced expiration, and are not immediately cleared by deletion; the Privacy Policy gives details | As above. Replaces "until they expire or are replaced". |
+
+The draft deliberately makes **no** claim that cookies or IP addresses are not collected: it says Framer processes IP addresses to deliver and analyze the site, and points to Framer's own policy for cookies. It does not claim a 30-day backup deletion. If automatic 30-day deletion is activated later, §6 can be changed then (with a new policy version).
 | Registry and transfers are off in the beta | `lib/beta-features.ts` |
 | Direct messages are not end-to-end encrypted | message schema (plain rows) |
 
@@ -38,11 +52,11 @@ The required sentences are kept word for word: the Terms 18+ sentence, Privacy �
 
 The owners must confirm each of these, or change the code or the text, before publication.
 
-1. **Password-reset email sender.** Privacy §4 says Supabase sends account emails. If Supabase Auth is configured with custom SMTP (for example Resend), change the text. Check this in the Supabase dashboard under Auth → SMTP.
-2. **Backup retention.** Privacy §6 says provider backups are kept "for a limited period", and the operators' encrypted recovery copies have no fixed period. Confirm the Supabase plan's backup window, and decide a retention period for the recovery copies. An indefinite period is hard to defend.
+1. ~~**Password-reset email sender.**~~ **Resolved 2026-11-27:** Resend via Supabase custom SMTP, from no-reply@cachecase.com. Privacy §4 updated.
+2. **Backup retention.** *Partly resolved 2026-11-27:* §6 now states that recovery copies have no automatic expiry and no fixed period, and §9 that deletion does not immediately remove information from them. Still open: confirm the Supabase plan's backup window (the text says only "a limited period"), and decide whether to approve automatic deletion of recovery copies; an indefinite period is hard to defend. **Counsel:** is "kept until we delete them" acceptable, or must a period be set before publication?
 3. **TestFlight feedback.** Privacy §1 says Apple may provide crash reports and feedback. Confirm whether the `testflight-feedback-webhook` stores anything on CacheCase systems; if it does, disclose what it stores and for how long.
 4. **Photo metadata.** Avatars and new post photos may keep EXIF data, including GPS. The text tells users this. Stripping metadata on upload would be the better fix, and the sentence can then be simplified.
-5. **Framer analytics and cookies.** Confirm whether the Framer site uses analytics or cookies. If it does, Privacy §1 and §4 need a website section.
+5. ~~**Framer analytics.**~~ **Resolved 2026-11-27:** built-in analytics active, no custom scripts; disclosed in Privacy §1 ("Website Visits"), §2 and §4. Still open: whether Framer sets any cookies or needs a cookie notice. The draft makes no claim either way and refers to Framer's policy. **Counsel:** confirm that's enough for the US-only beta audience.
 6. **info@cachecase.com delivery.** Send a test message from an outside account and confirm that it arrives and that someone monitors the inbox.
 7. **Unredeemed waitlist signups.** These are kept with no fixed period. Decide a period (for example 12 months), or keep the current "until deleted on request" wording.
 

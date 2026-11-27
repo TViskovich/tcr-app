@@ -38,8 +38,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 // docs/launch/legal-policy-review-items.md). A change here means the bundled
 // text changed: review the change and update these together.
 test('each document is complete: the source word count, nothing truncated', () => {
-  assert.equal(words(PRIVACY_POLICY), 2577, 'Privacy Policy');
-  assert.equal(words(TERMS_OF_SERVICE), 2742, 'Terms of Service');
+  assert.equal(words(PRIVACY_POLICY), 2749, 'Privacy Policy');
+  assert.equal(words(TERMS_OF_SERVICE), 2767, 'Terms of Service');
   assert.equal(words(COMMUNITY_GUIDELINES), 1763, 'Community Guidelines');
 });
 
@@ -149,17 +149,53 @@ test('confirmed policy decisions are reflected in all three documents', () => {
   // Operators: the two named individuals, consistently; no invented entity.
   for (const d of [PRIVACY_POLICY, TERMS_OF_SERVICE, COMMUNITY_GUIDELINES]) assert.match(text(d), /Emilio Gonzales and Thomas Viskovich/);
   assert.doesNotMatch(Object.values(LEGAL_DOCUMENTS).map(text).join('\n'), /\bLLC\b|\bInc\.|\[LEGAL (ENTITY )?NAME/);
-  // One public contact address everywhere.
+  // One public contact address everywhere. The Privacy Policy also names the
+  // (verified) authentication sender, and says it takes no replies.
   for (const d of Object.values(LEGAL_DOCUMENTS)) {
-    const emails = [...new Set(text(d).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])];
-    assert.deepEqual(emails, ['info@cachecase.com'], d.id);
+    const emails = [...new Set(text(d).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? [])].sort();
+    assert.deepEqual(emails, d === PRIVACY_POLICY ? ['info@cachecase.com', 'no-reply@cachecase.com'] : ['info@cachecase.com'], d.id);
   }
+  assert.match(text(PRIVACY_POLICY), /sent from no-reply@cachecase\.com\. That address does not receive replies; please contact info@cachecase\.com instead\./);
   // Registry is not described as currently available.
   for (const d of Object.values(LEGAL_DOCUMENTS)) {
     for (const line of documentText(d).filter((l) => /registry/i.test(l))) {
       assert.match(line, /not available during the beta|if and when registry functionality is (made )?available/, `${d.id}: ${line}`);
     }
   }
+});
+
+// Operational facts verified by the owners (2026-11-27; see
+// docs/launch/legal-policy-review-items.md §3): auth emails go through Resend
+// via Supabase custom SMTP; Framer analytics are on, with no custom scripts;
+// recovery copies have no enforced expiry; deletion doesn't purge backups.
+test('Privacy Policy discloses email delivery, website analytics and backup retention accurately', () => {
+  const privacy = documentText(PRIVACY_POLICY).join('\n');
+  const all = Object.values(LEGAL_DOCUMENTS).map((d) => documentText(d).join('\n')).join('\n');
+  // Email: Resend delivers authentication emails; Supabase is not said to send them.
+  assert.match(privacy, /Resend, which delivers our emails: account emails from our authentication system, such as password-reset codes/);
+  assert.match(privacy, /Supabase, which provides account authentication, our database, file storage, and server functions\n/);
+  assert.doesNotMatch(privacy, /Supabase[^\n]*sends account emails/);
+  // Website analytics: Framer's built-in analytics disclosed, with what they report.
+  assert.match(privacy, /Website Visits\n/);
+  for (const what of ['pages viewed', 'visitor counts', 'referred', 'device categories', 'approximate geographic location']) {
+    assert.match(privacy, new RegExp(`Framer’s built-in website analytics[^\\n]*${what}`), what);
+  }
+  assert.match(privacy, /We have not added any other tracking scripts to the website\./);
+  assert.match(privacy, /The CacheCase app does not currently use third-party analytics/);
+  assert.doesNotMatch(privacy, /We do not currently use separate third-party analytics/, 'the website does use analytics');
+  // No unsupported claims that cookies or IP addresses are not collected.
+  assert.doesNotMatch(all, /\b(no|not use|never use|without)( any)? cookies\b|cookie-?less|cookieless/i);
+  assert.doesNotMatch(all, /(do not|don’t|don't|never) (collect|store|log|record)[^.\n]*IP address/i);
+  assert.doesNotMatch(all, /IP addresses? (are|is) (not|never)/i);
+  // Backups: no automatic expiry is claimed, and deletion does not purge them.
+  assert.match(privacy, /Our recovery copies do not currently expire or get deleted automatically, and we have not yet set a fixed retention period for them/);
+  assert.match(privacy, /Deleting your account does not immediately remove your information from existing backups and recovery copies\./);
+  assert.doesNotMatch(all, /(backups?|recovery cop(y|ies))[^\n]*until they expire/i, 'recovery copies have no enforced expiry');
+  // Terms §10 says the same as Privacy §§6 and 9, and points there for details.
+  const terms = documentText(TERMS_OF_SERVICE).join('\n');
+  assert.match(terms, /Information in backups and recovery copies made before your account was deleted\. Our recovery copies currently have no fixed or automatically enforced expiration period, and deleting your account does not immediately remove information from them\./);
+  assert.match(terms, /Our Privacy Policy describes these records and how long they are kept\./);
+  assert.doesNotMatch(all, /(backups?|recovery cop(y|ies))[^.\n]*(deleted|expire|kept)[^.\n]*(after|for|within) (30|thirty) days/i, 'no 30-day backup deletion is enforced');
 });
 
 // Release gates, reported as TODO until the documents are finalized.
