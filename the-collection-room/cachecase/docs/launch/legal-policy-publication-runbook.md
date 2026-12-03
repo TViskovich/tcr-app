@@ -114,7 +114,7 @@ If the website and the app ever disagree, the check in step 8 fails. Fix the web
    - `node scripts/deploy/check-policy-release.ts` prints READY, and `node scripts/legal/check-published-policies.ts` shows ✓ for all three.
    - Group messaging is not merged.
 1. **Pause invitations.** Grant no new invites. Note any granted but unredeemed ones in Admin → Waitlist Management.
-2. **Check what will be applied.** `supabase migration list --linked`: production must end at `20261204120000`, with exactly `20261205110000` and `20261205113000` pending. Then `supabase db push --dry-run` must list only those two. If anything else is listed, stop.
+2. **Check what will be applied.** *(If the moderation fix `20261206120000` was pushed first — `moderation-alerts-activation.md` Part 0 — both consent migrations are already applied: confirm that with `supabase migration list --linked` and the step 3 checks, and skip the push.)* `supabase migration list --linked`: production must end at `20261204120000`, with exactly `20261205110000` and `20261205113000` pending. Then `supabase db push --dry-run` must list only those two. If anything else is listed, stop.
 3. **Apply both migrations:** `supabase db push`. Sign-up keeps working (v11), and nobody is gated (no requirement). Verify read-only in the SQL editor:
    - `public.policy_acceptances` has a `guidelines_version` column;
    - `private.policy_requirements` is empty;
