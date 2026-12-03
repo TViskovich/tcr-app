@@ -1,6 +1,6 @@
 # Legal policies: review items before publication
 
-**Status:** All three bundled documents (`lib/legal-documents/*.ts`) are revised **drafts**: status `draft`, version `draft`, both date lines "To be assigned upon publication". They have **not** been approved by the owners or by counsel. Nothing here is legal advice.
+**Status:** All three bundled documents (`lib/legal-documents/*.ts`) are revised **drafts**: status `draft`, version `draft`, both date lines "To be assigned upon publication". They have **not** yet been approved by the owners. **Owner decision (December 2026):** no external attorney review for the initial beta; the questions marked for counsel below are recorded as unresolved risks the owners accept, not release gates (see `legal-owner-approval-checklist.md`). Nothing here is legal advice, and the documents are not legally certified.
 
 This document replaces `legal-policy-proposed-revisions.md` as the working list. The editorial proposals in that file have now been applied to the drafts.
 
@@ -66,7 +66,7 @@ The owners must confirm each of these, or change the code or the text, before pu
 - **Consent records after account deletion:** they are currently deleted (the owners' decision). Counsel should confirm that no proof-of-agreement record needs to survive deletion.
 - **Liability cap:** see §15 below.
 
-## 5. Clauses that need attorney approval
+## 5. Clauses with unresolved legal questions (no attorney review; owner-accepted risks)
 
 ### Terms §10: Account Deletion and Data Export
 Proposed: the drafting note is removed. The section now describes the two deletion paths and the categories of records that remain afterwards, and points to the Privacy Policy for periods.
@@ -105,7 +105,7 @@ The periods match the implementation (see §2). "No fixed period" is stated wher
 
 Follow `legal-policy-publication-runbook.md`. In summary:
 
-1. The owners and counsel approve the final text of all three documents.
+1. The owners approve the final text of all three documents (`legal-owner-approval-checklist.md`).
 2. Pick the publication date. In each `lib/legal-documents/*.ts`, set both date lines to it (`Effective Date: Month D, YYYY`, `Last Updated: Month D, YYYY`), set `status: 'published'`, and set `version` to the ISO date.
 3. Set the same versions in `lib/legal-policies.ts` and `supabase/functions/_shared/legal-policies.ts`.
 4. Update `lib/legal-documents/legal-documents.test.ts`: the word counts (if the text changed), the date-line test, the placeholder test, and the three TODO release gates.

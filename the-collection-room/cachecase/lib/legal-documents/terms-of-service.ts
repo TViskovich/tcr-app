@@ -4,12 +4,13 @@ import type { LegalDocument } from './types.ts';
 // CacheCase Terms of Service — publication-ready DRAFT (not approved).
 //
 // Revised from the review draft ("CacheCase_Terms_of_Service_Revised_FOR_REVIEW.pdf").
-// Sections 10, 11, 15, 17 and 18 contain PROPOSED legal language that needs a
-// qualified attorney's approval before publication; the questions for counsel
-// are in docs/launch/legal-policy-review-items.md.
+// Sections 10, 11, 15, 17 and 18 contain legal language drafted without
+// attorney review. The owners decided (2026-12) to publish without external
+// legal review; the unresolved risks are recorded in
+// docs/launch/legal-policy-review-items.md. Not legally certified.
 //
 // STATUS: DRAFT. Its dates are assigned on the day it is published. Until the
-// owners and counsel approve it: status 'draft', version 'draft'. On
+// owners approve it for publication: status 'draft', version 'draft'. On
 // publication: replace the date lines with the real dates, set status
 // 'published' and version to the Effective Date (YYYY-MM-DD) — together with
 // the consent versions in lib/legal-policies.ts and

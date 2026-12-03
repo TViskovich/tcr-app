@@ -38,7 +38,7 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 // docs/launch/legal-policy-review-items.md). A change here means the bundled
 // text changed: review the change and update these together.
 test('each document is complete: the source word count, nothing truncated', () => {
-  assert.equal(words(PRIVACY_POLICY), 2925, 'Privacy Policy');
+  assert.equal(words(PRIVACY_POLICY), 2967, 'Privacy Policy');
   assert.equal(words(TERMS_OF_SERVICE), 2767, 'Terms of Service');
   assert.equal(words(COMMUNITY_GUIDELINES), 1763, 'Community Guidelines');
 });
@@ -174,7 +174,8 @@ test('Privacy Policy discloses TestFlight feedback forwarding to Slack, as the w
   const privacy = documentText(PRIVACY_POLICY).join('\n');
   const all = Object.values(LEGAL_DOCUMENTS).map((d) => documentText(d).join('\n')).join('\n');
   const forwarding = privacy.split('\n').find((p) => p.startsWith('When you submit feedback through TestFlight')) ?? '';
-  assert.match(forwarding, /automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service\./);
+  // Owner-confirmed (2026-12): a private channel that only authorized people can access.
+  assert.match(forwarding, /automatically forwarded to a private channel in the CacheCase team’s workspace in Slack, a team messaging service\. Only people we authorize can access that channel\./);
   for (const what of [
     'your name as shown in TestFlight (or, if no name is available, your email address)',
     'when you submitted the feedback',
@@ -192,6 +193,15 @@ test('Privacy Policy discloses TestFlight feedback forwarding to Slack, as the w
   assert.match(privacy, /deleting your account does not delete it\./);
   assert.doesNotMatch(all, /Slack[^.\n]*(deleted|removed|expires?)[^.\n]*(after|within) \d+/i, 'no unverified Slack deletion period');
   assert.doesNotMatch(all, /Slack[^.\n]*(does not|doesn’t|never) (store|keep|retain)/i, 'no claim that Slack stores nothing');
+  assert.doesNotMatch(all, /Slack[^.\n]*(encrypt|end-to-end)/i, 'no unconfirmed Slack security claim');
+});
+
+test('Privacy Policy: app data is stored with Supabase in the US; other providers may process elsewhere', () => {
+  const privacy = documentText(PRIVACY_POLICY).join('\n');
+  assert.match(privacy, /CacheCase stores its app data, including accounts, content, messages, and files, with Supabase in the United States\. The other service providers described in section 4 process the information they handle on their own systems, which may be located elsewhere\./);
+  assert.match(privacy, /CacheCase app data is stored in the United States\. Information may also be processed in other locations where our service providers maintain infrastructure\./);
+  assert.doesNotMatch(privacy, /CacheCase stores its data with Supabase/, 'no claim that all data is with Supabase');
+  assert.doesNotMatch(privacy, /Information is stored and processed in the United States/, 'not all processing is in the US');
 });
 
 // Operational facts verified by the owners (2026-11-27; see

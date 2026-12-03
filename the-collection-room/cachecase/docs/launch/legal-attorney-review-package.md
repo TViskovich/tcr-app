@@ -1,8 +1,10 @@
 # CacheCase: legal approval package for attorney review
 
-**Prepared:** November 29, 2026 · **Updated:** December 3, 2026 (Privacy Policy: TestFlight feedback in Slack, section 6.5) · **For:** reviewing counsel · **Status:** all three documents are unapproved **drafts**
+**Prepared:** November 29, 2026 · **Updated:** December 3, 2026 · **Status:** all three documents are unapproved **drafts**
 
-**Text basis:** Terms of Service and Community Guidelines: Git commit `7e3d97d` ("docs(legal): align privacy and terms with verified operations"). Privacy Policy: the same text plus the TestFlight feedback disclosure in section 6.5, in the commit "docs(legal): disclose TestFlight feedback processing in Slack". The full documents in Appendices A–C, and the Terms excerpts in section 3, were generated from the text bundled in the app (`lib/legal-documents/*.ts`). If counsel requests changes, the app text is edited and this package is regenerated, so the reviewed text and the shipped text stay the same.
+> **Owner decision (December 2026): no external attorney review for the initial beta.** The owners will approve and publish the documents themselves. This package is kept as the record of the legal questions that remain **unresolved**; they are risks the owners accept for the beta, not release gates. The documents are not legally certified, and nothing here says they comply with any law. The owners' approval checklist is `legal-owner-approval-checklist.md`.
+
+**Text basis:** Terms of Service and Community Guidelines: Git commit `7e3d97d` ("docs(legal): align privacy and terms with verified operations"). Privacy Policy: the same text plus the TestFlight feedback disclosure in section 6.5 (commit `e22dddc`), and the December 3 clarifications: app data is stored with Supabase while other providers may process information elsewhere (§§5 and 11), and the Slack channel is private and access-restricted (§1). The full documents in Appendices A–C, and the Terms excerpts in section 3, were generated from the text bundled in the app (`lib/legal-documents/*.ts`). If counsel requests changes, the app text is edited and this package is regenerated, so the reviewed text and the shipped text stay the same.
 
 Nothing in this package is legal advice. It sets out the drafts, the facts behind them, and the decisions we need from you.
 
@@ -220,14 +222,14 @@ The facts below were verified by the owners on November 26–27, 2026. The relev
 - When a tester submits feedback in TestFlight (a screenshot submission, or a crash report with a comment), Apple notifies a CacheCase server function. The function fetches the submission from App Store Connect and posts it to a channel in the CacheCase team's Slack workspace.
 - The Slack message contains: the tester's name as shown in TestFlight, or their email address if no name is available; the submission time; device model and iOS version; app version and build number; the written comment; the attached screenshots, displayed in Slack from links Apple provides; and Apple's feedback ID. Crash logs themselves are not forwarded.
 - Nothing is stored in CacheCase's database. The feedback is not linked to the tester's CacheCase account, so account deletion does not remove it from Slack.
-- **Not confirmed:** the Slack workspace's plan and message-retention settings; whether Slack keeps its own copy of the screenshot images (Slack displays images from the links in the message); and who besides the two operators can read the channel.
+- **Owner-confirmed (December 2026):** the feedback goes to a private channel that only people the owners authorize can access. Privacy §1 says so.
+- **Not confirmed:** the Slack workspace's plan and message-retention settings, and whether Slack keeps its own copy of the screenshot images (Slack displays images from the links in the message).
 
 **Current text:** Privacy §1 ("Technical and Security Information", final paragraph), §2 (a use: reviewing beta feedback), §4 (Slack listed as a service provider) and §6 ("TestFlight feedback": no fixed retention period; depends on the workspace's settings; not deleted with the account).
 
 **Questions:**
 - Is the disclosure sufficient, and is it right to describe Slack as a service provider in §4?
 - Must a retention period be set for feedback in Slack before publication, or is "no fixed period" acceptable, as for the recovery copies (6.1)?
-- Should the policy say who can see forwarded feedback, or should the owners first restrict the channel and then state it?
 - Is the screenshot description ("shown in Slack through links provided by Apple") accurate enough, given that Slack may keep its own copies of images it displays?
 - Should testers be told how to ask for their feedback to be removed from Slack, given that account deletion does not reach it?
 
@@ -355,7 +357,7 @@ The CacheCase app does not currently use third-party analytics or crash-reportin
 
 If you test CacheCase through Apple’s TestFlight, Apple may provide us with crash reports and any feedback, including screenshots, that you choose to submit.
 
-When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.
+When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to a private channel in the CacheCase team’s workspace in Slack, a team messaging service. Only people we authorize can access that channel. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.
 
 ##### Website Visits
 
@@ -424,7 +426,7 @@ We do not sell personal information to data brokers or advertisers.
 
 #### 5. Data Storage and Security
 
-CacheCase stores its data with Supabase in the United States. We use technical and organizational safeguards designed to protect personal information, including:
+CacheCase stores its app data, including accounts, content, messages, and files, with Supabase in the United States. The other service providers described in section 4 process the information they handle on their own systems, which may be located elsewhere. We use technical and organizational safeguards designed to protect personal information, including:
 
 - Authentication and authorization controls
 - Database access rules that limit each account to the information it is allowed to see
@@ -524,7 +526,7 @@ Parents or guardians may contact info@cachecase.com regarding concerns about a m
 
 CacheCase is operated from the United States.
 
-Information is stored and processed in the United States, and may be processed in other locations where our service providers maintain infrastructure.
+CacheCase app data is stored in the United States. Information may also be processed in other locations where our service providers maintain infrastructure.
 
 Where required by applicable law, we will use appropriate safeguards for international transfers of personal information.
 

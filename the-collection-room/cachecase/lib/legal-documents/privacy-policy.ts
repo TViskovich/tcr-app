@@ -9,7 +9,7 @@ import type { LegalDocument } from './types.ts';
 // still need confirming, and the items that need owner or legal approval).
 //
 // STATUS: DRAFT. Its dates are assigned on the day it is published. Until the
-// owners and counsel approve it: status 'draft', version 'draft'. On
+// owners approve it for publication: status 'draft', version 'draft'. On
 // publication: replace the date lines with the real dates, set status
 // 'published' and version to the Effective Date (YYYY-MM-DD) — together with
 // the consent versions in lib/legal-policies.ts and
@@ -133,7 +133,7 @@ export const PRIVACY_POLICY: LegalDocument = {
     },
     {
       kind: 'paragraph',
-      text: 'When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.',
+      text: 'When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to a private channel in the CacheCase team’s workspace in Slack, a team messaging service. Only people we authorize can access that channel. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.',
     },
     { kind: 'subheading', text: 'Website Visits' },
     {
@@ -226,7 +226,7 @@ export const PRIVACY_POLICY: LegalDocument = {
     { kind: 'heading', text: '5. Data Storage and Security' },
     {
       kind: 'paragraph',
-      text: 'CacheCase stores its data with Supabase in the United States. We use technical and organizational safeguards designed to protect personal information, including:',
+      text: 'CacheCase stores its app data, including accounts, content, messages, and files, with Supabase in the United States. The other service providers described in section 4 process the information they handle on their own systems, which may be located elsewhere. We use technical and organizational safeguards designed to protect personal information, including:',
     },
     {
       kind: 'list',
@@ -405,7 +405,7 @@ export const PRIVACY_POLICY: LegalDocument = {
     { kind: 'paragraph', text: 'CacheCase is operated from the United States.' },
     {
       kind: 'paragraph',
-      text: 'Information is stored and processed in the United States, and may be processed in other locations where our service providers maintain infrastructure.',
+      text: 'CacheCase app data is stored in the United States. Information may also be processed in other locations where our service providers maintain infrastructure.',
     },
     {
       kind: 'paragraph',

@@ -4,11 +4,11 @@
 
 This covers publishing the CacheCase Privacy Policy, Terms of Service and Community Guidelines, activating the sign-up agreement and 18+ confirmation in production, and requiring existing accounts to acknowledge the published policies. It applies to `09bc32e feat(legal): embed policies and enforce signup age and consent` and the existing-account acknowledgment change (`20261205113000_policy_acknowledgment.sql`).
 
-The working list of review items is `legal-policy-review-items.md`. The questions for counsel, with the complete drafts, are in `legal-attorney-review-package.md`.
+The owners' approval checklist is `legal-owner-approval-checklist.md`. The working list of review items is `legal-policy-review-items.md`, and the unresolved legal questions, with the complete drafts, are recorded in `legal-attorney-review-package.md`.
 
 ## Where things stand (2026-12-03)
 
-- **The app bundles all three documents** (`lib/legal-documents/`) as revised **drafts**: `status: 'draft'`, `version: 'draft'`, and both date lines read "To be assigned upon publication". They have not been approved by the owners or by counsel.
+- **The app bundles all three documents** (`lib/legal-documents/`) as revised **drafts**: `status: 'draft'`, `version: 'draft'`, and both date lines read "To be assigned upon publication". They have not yet been approved by the owners. There is no external attorney review (owner decision, December 2026).
   - The revisions are in `77e4820` and `7e3d97d`. The Privacy Policy also discloses that TestFlight feedback is forwarded to the team's Slack workspace.
   - The text in `legal-attorney-review-package.md` is generated from the bundled text, and its appendices match it exactly.
 - **The consent versions are `draft`** for the Terms, Privacy Policy and Community Guidelines, in both the app (`lib/legal-policies.ts`) and the server (`supabase/functions/_shared/legal-policies.ts`). The server refuses every sign-up on a hosted project while any of them is `draft` (`409 policies_unpublished`). `check-policy-release.ts` reports NOT READY.
@@ -41,22 +41,20 @@ Still open:
 3. **App Store Connect age rating.** Complete the questionnaire from what the app actually does (user-generated content, messaging, and so on). Don't infer the rating from the 18+ account age.
 4. Retention items that don't block publication (unredeemed waitlist signups, moderation notes): see `legal-policy-review-items.md` §§3–4.
 
-### Professional legal review
+### Legal review: owner-managed (decided December 2026)
 
-Counsel's decisions are listed, clause by clause, in `legal-attorney-review-package.md`:
+The owners decided not to obtain external attorney review for the initial beta. Attorney review is **not** a release gate. The owners approve the documents with `legal-owner-approval-checklist.md`, which also lists the unresolved legal risks they accept. The documents must never be described as legally certified or compliant.
 
-- §4: DMCA agent, postal address, operator identity, limitation of liability, governing law and venue, a future LLC.
-- §6: recovery copies, Supabase backups, Framer analytics, account deletion and consent records, TestFlight feedback in Slack.
+The open legal questions, with the facts behind them, stay recorded in `legal-attorney-review-package.md` (§4 and §6). Its appendices are generated from the bundled text.
 
-Its §7 lists the text change that follows each decision. "Approved as drafted" is a valid answer to each.
-
-The editorial notes previously listed here have been applied to the drafts.
+For section 2, step 1, "resolve every item in section 1" means: the owner decisions above are made, and the owners have signed off the checklist, including the accepted risks.
 
 ## 2. Publication plan
 
 Do these in order. Nothing goes live until every step before it passes.
 
 1. **Approve** the final text of all three documents, with dates, and resolve every item in section 1.
+   Steps 2–4 are scripted: on the publication day, `node scripts/legal/prepare-publication.ts YYYY-MM-DD` shows the plan, and `--apply` makes the edits. It accepts only today's date and refuses unless all three documents are drafts. Text changes from step 1 are made first, by hand.
 2. **Replace the bundled documents** (`lib/legal-documents/{privacy-policy,terms-of-service,community-guidelines}.ts`) with the approved text, word for word. Keep the structure (headings, subheadings, paragraphs, lists). In each, set `status: 'published'` and `version: 'YYYY-MM-DD'`, equal to its Effective Date.
 3. **Set the consent versions** in both `lib/legal-policies.ts` and `supabase/functions/_shared/legal-policies.ts`: `termsOfService`, `privacyPolicy` and `communityGuidelines`, each to its document's date.
 4. **Update the tests** that pin the draft state, in `lib/legal-documents/legal-documents.test.ts`:
