@@ -2,6 +2,10 @@
 
 For CacheCase admins and the on-call operator. It covers what the monitor watches, how issues and alerts behave, how to switch delivery on, and what to do when an alert arrives.
 
+**Production status (checked 2026-12-03):** the database migrations for this feature are applied in production (production is at migration 141, `20261204120000`, applied 2026-11-17), and its Edge Functions are deployed (`moderation-monitor`; all v1, deployed 2026-11-15). Not verified, because it needs the production database: whether alert delivery is switched on and whether the `moderation-monitor` job is active. Check them on the admin monitoring dashboard before relying on them.
+
+The original status below describes the state at the time of writing.
+
 **Status (2026-11-12):** built in Phase 2B M4 steps 5B (monitoring and alerts) and 5C (admin dashboard), and tested only on an isolated local stack. Nothing is deployed. Alert delivery is **off**, and the `moderation-monitor` job is **inactive** everywhere.
 
 ## 1. What is watched

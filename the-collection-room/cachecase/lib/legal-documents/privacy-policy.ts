@@ -131,6 +131,10 @@ export const PRIVACY_POLICY: LegalDocument = {
       kind: 'paragraph',
       text: 'If you test CacheCase through Apple’s TestFlight, Apple may provide us with crash reports and any feedback, including screenshots, that you choose to submit.',
     },
+    {
+      kind: 'paragraph',
+      text: 'When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.',
+    },
     { kind: 'subheading', text: 'Website Visits' },
     {
       kind: 'paragraph',
@@ -155,6 +159,7 @@ export const PRIVACY_POLICY: LegalDocument = {
         'Understand how our website is used',
         'Send account and service emails, such as waitlist confirmations, invitations, and password-reset codes',
         'Provide customer support',
+        'Review TestFlight beta feedback, troubleshoot problems, and improve CacheCase',
         'Investigate reports and enforce our Terms of Service and Community Guidelines',
         'Detect fraud, abuse, and unauthorized access',
         'Provide Download My Data and process account deletion',
@@ -194,6 +199,7 @@ export const PRIVACY_POLICY: LegalDocument = {
         'Supabase, which provides account authentication, our database, file storage, and server functions',
         'Resend, which delivers our emails: account emails from our authentication system, such as password-reset codes, and emails such as waitlist confirmations and invitations',
         'Framer, which hosts the CacheCase website, including the waitlist form, and provides its built-in website analytics',
+        'Slack, a team messaging service, where our team receives and reviews feedback submitted through TestFlight',
       ],
     },
     {
@@ -267,6 +273,11 @@ export const PRIVACY_POLICY: LegalDocument = {
       kind: 'paragraph',
       lead: 'Download My Data archives:',
       text: 'deleted 7 days after they are created, or earlier if you request a new archive or delete your account.',
+    },
+    {
+      kind: 'paragraph',
+      lead: 'TestFlight feedback:',
+      text: 'feedback forwarded to our Slack workspace is kept there; we have not yet set a fixed retention period for it, and how long Slack keeps it also depends on our Slack workspace’s settings. This feedback is not linked to your CacheCase account, so deleting your account does not delete it.',
     },
     {
       kind: 'paragraph',

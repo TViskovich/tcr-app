@@ -38,7 +38,7 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 // docs/launch/legal-policy-review-items.md). A change here means the bundled
 // text changed: review the change and update these together.
 test('each document is complete: the source word count, nothing truncated', () => {
-  assert.equal(words(PRIVACY_POLICY), 2749, 'Privacy Policy');
+  assert.equal(words(PRIVACY_POLICY), 2925, 'Privacy Policy');
   assert.equal(words(TERMS_OF_SERVICE), 2767, 'Terms of Service');
   assert.equal(words(COMMUNITY_GUIDELINES), 1763, 'Community Guidelines');
 });
@@ -162,6 +162,36 @@ test('confirmed policy decisions are reflected in all three documents', () => {
       assert.match(line, /not available during the beta|if and when registry functionality is (made )?available/, `${d.id}: ${line}`);
     }
   }
+});
+
+// TestFlight feedback: the deployed testflight-feedback-webhook (v10) fetches
+// each screenshot or crash feedback submission from App Store Connect and
+// posts it to a Slack incoming webhook. It forwards the tester's name (or
+// email when no name), submission time, device model, iOS version, app
+// version and build number, the written comment, screenshot links, and
+// Apple's feedback ID. It stores nothing in CacheCase's database.
+test('Privacy Policy discloses TestFlight feedback forwarding to Slack, as the webhook does it', () => {
+  const privacy = documentText(PRIVACY_POLICY).join('\n');
+  const all = Object.values(LEGAL_DOCUMENTS).map((d) => documentText(d).join('\n')).join('\n');
+  const forwarding = privacy.split('\n').find((p) => p.startsWith('When you submit feedback through TestFlight')) ?? '';
+  assert.match(forwarding, /automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service\./);
+  for (const what of [
+    'your name as shown in TestFlight (or, if no name is available, your email address)',
+    'when you submitted the feedback',
+    'your device model and iOS version',
+    'the CacheCase app version and build number',
+    'your written feedback',
+    'any screenshots you attached, shown in Slack through links provided by Apple',
+    'Apple’s reference number for the feedback',
+  ]) assert.ok(forwarding.includes(what), what);
+  assert.match(forwarding, /We use this information to review beta feedback, troubleshoot problems, and improve CacheCase\./);
+  assert.match(privacy, /Review TestFlight beta feedback, troubleshoot problems, and improve CacheCase\n/);
+  assert.match(privacy, /Slack, a team messaging service, where our team receives and reviews feedback submitted through TestFlight\n/);
+  // Retention: no period or deletion is claimed for Slack, and account deletion doesn't reach it.
+  assert.match(privacy, /TestFlight feedback: feedback forwarded to our Slack workspace is kept there; we have not yet set a fixed retention period for it/);
+  assert.match(privacy, /deleting your account does not delete it\./);
+  assert.doesNotMatch(all, /Slack[^.\n]*(deleted|removed|expires?)[^.\n]*(after|within) \d+/i, 'no unverified Slack deletion period');
+  assert.doesNotMatch(all, /Slack[^.\n]*(does not|doesn’t|never) (store|keep|retain)/i, 'no claim that Slack stores nothing');
 });
 
 // Operational facts verified by the owners (2026-11-27; see

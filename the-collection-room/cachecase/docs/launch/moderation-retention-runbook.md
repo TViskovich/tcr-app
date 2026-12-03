@@ -2,6 +2,10 @@
 
 For CacheCase admins, the on-call operator and whoever reviews retention with counsel. It covers the central retention policy, legal holds, and the read-only purge candidate report.
 
+**Production status (checked 2026-12-03):** the database migrations for this feature are applied in production (production is at migration 141, `20261204120000`, applied 2026-11-17), and its Edge Function is deployed (`admin-retention-purge`, v1, deployed 2026-11-15). Not verified, because it needs the production database: whether any purge has been run. Check this on the admin monitoring dashboard.
+
+The original status below describes the state at the time of writing.
+
 **Status (2026-11-12):** Phase 2B M4 steps 1–3, the step 4A security hardening (section 6) and the step 4B manual two-admin purge executor (section 7). Built and tested on a local stack only. Nothing is deployed, nothing runs on a schedule, and nothing purges anything unless two admins prepare and approve a run (section 7). Every call below is a manual admin RPC (a signed-in account in `admin_users` that is not pending deletion or suspended).
 
 ## 1. Retention policy

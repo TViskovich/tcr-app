@@ -1,20 +1,22 @@
 # Legal policy publication and sign-up consent rollout
 
-**Status:** prepared, not executed. Nothing here has been published, deployed or applied to staging or production.
+**Status (updated 2026-12-03):** prepared, not executed. Nothing here has been published, deployed or applied to staging or production. The sequence in sections 2–6 is unchanged.
 
 This covers publishing the CacheCase Privacy Policy, Terms of Service and Community Guidelines, activating the sign-up agreement and 18+ confirmation in production, and requiring existing accounts to acknowledge the published policies. It applies to `09bc32e feat(legal): embed policies and enforce signup age and consent` and the existing-account acknowledgment change (`20261205113000_policy_acknowledgment.sql`).
 
-Proposed policy text changes, for approval, are in `legal-policy-proposed-revisions.md`.
+The working list of review items is `legal-policy-review-items.md`. The questions for counsel, with the complete drafts, are in `legal-attorney-review-package.md`.
 
-## Where things stand
+## Where things stand (2026-12-03)
 
-- **The app bundles all three documents** (`lib/legal-documents/`), word for word from the revised review drafts (`*_Revised_FOR_REVIEW.pdf`). All three are marked `draft`:
-  - Terms and Guidelines: their dates read "To be assigned upon publication".
-  - Privacy Policy: still dated November 11, 2026, but materially revised since then.
-- **The consent versions are `draft`** for the Terms, Privacy Policy and Community Guidelines, in both the app (`lib/legal-policies.ts`) and the server (`supabase/functions/_shared/legal-policies.ts`). The server refuses every sign-up on a hosted project while any of them is `draft` (`409 policies_unpublished`).
+- **The app bundles all three documents** (`lib/legal-documents/`) as revised **drafts**: `status: 'draft'`, `version: 'draft'`, and both date lines read "To be assigned upon publication". They have not been approved by the owners or by counsel.
+  - The revisions are in `77e4820` and `7e3d97d`. The Privacy Policy also discloses that TestFlight feedback is forwarded to the team's Slack workspace.
+  - The text in `legal-attorney-review-package.md` is generated from the bundled text, and its appendices match it exactly.
+- **The consent versions are `draft`** for the Terms, Privacy Policy and Community Guidelines, in both the app (`lib/legal-policies.ts`) and the server (`supabase/functions/_shared/legal-policies.ts`). The server refuses every sign-up on a hosted project while any of them is `draft` (`409 policies_unpublished`). `check-policy-release.ts` reports NOT READY.
 - **The existing-account gate is built but OFF.** It only applies once the owners add a row to `private.policy_requirements` (section 4, step 8). Without that row nothing changes for anyone.
 - **cachecase.com still shows the previous versions.** It is built in Framer, not in this repository.
-- **Production** runs `redeem-waitlist-invite` v11, which records no consent or age. The consent migration is not applied there.
+- **Production** (checked 2026-12-03, read-only):
+  - It runs `redeem-waitlist-invite` **v11** (deployed 2026-11-15), which records no consent or age.
+  - Its database is at migration 141 (`20261204120000`, applied 2026-11-17), so the two consent migrations are not applied. Section 4, step 2 confirms this before anything is pushed.
 
 ## 1. Decisions needed before publication
 
@@ -22,7 +24,7 @@ Proposed policy text changes, for approval, are in `legal-policy-proposed-revisi
 
 Approved:
 
-- 18+ minimum age.
+- 18+ minimum age, for the invite-only TestFlight beta. No under-18 or parental-consent features.
 - Effective dates are the actual publication dates.
 - Effective Date and Last Updated lines in all three documents.
 - Existing accounts must acknowledge (implemented, off until activated).
@@ -30,39 +32,25 @@ Approved:
 - Agreements appear in Download My Data (implemented).
 - `info@cachecase.com` is the contact, subject to a delivery check.
 - The App Store age rating follows actual app functionality.
+- TestFlight feedback keeps being forwarded to Slack, and the Privacy Policy discloses it.
 
 Still open:
 
 1. **Publication dates.** Set them on the day each document is published, and write them as `Effective Date: Month D, YYYY`.
 2. **Mailbox check.** Send a test message to `info@cachecase.com` from an outside account. Confirm it arrives and is monitored.
-3. **Retention after deletion.** Should agreement records outlive the account? Today they are deleted with it.
-4. **Retention for unredeemed waitlist signups and per-viewer item views.** No period is defined for either.
-5. **App Store Connect age rating.** Complete the questionnaire from what the app actually does (user-generated content, messaging, and so on). Don't infer the rating from the 18+ account age.
+3. **App Store Connect age rating.** Complete the questionnaire from what the app actually does (user-generated content, messaging, and so on). Don't infer the rating from the 18+ account age.
+4. Retention items that don't block publication (unredeemed waitlist signups, moderation notes): see `legal-policy-review-items.md` §§3–4.
 
 ### Professional legal review
 
-| Where | Current revised text | What to resolve |
-|---|---|---|
-| Terms 11, copyright | "We will review copyright complaints and provide any applicable notice, counter-notification, or other procedures required by law." | Whether to rely on the DMCA safe harbor. If so: a designated agent registered with the US Copyright Office, published agent contact details, and the notice and counter-notice requirements stated in the Terms. |
-| Terms 15, liability | Excludes indirect and consequential damages. No cap on direct damages. The two closing sentences overlap. | Whether a cap is wanted. Whether "officers, employees" fits operators who are two individuals with no entity. |
-| Terms 17, governing law | "The laws and courts applicable to any dispute will be determined under applicable law… do not designate an exclusive court or require arbitration." | Whether to name governing law and venue, or deliberately leave them open. |
-| Terms intro and 18, operator | "Operated by Emilio Gonzales and Thomas Viskovich". No entity, no address (the mailing-address line was removed). | Personal-liability implications, and whether a postal address is required (consumer law, DMCA agent, data-protection contact). |
-| Terms 10, deletion | "These exceptions, their purposes, and applicable retention periods must be accurately described in the published Privacy Policy." | This reads as a drafting instruction. Either remove it, or make the Privacy Policy actually describe them (see the Privacy items below). |
-| Privacy 6 and 8, retention | General statements only. | Terms 10 lists retained records: moderation evidence, legal holds, child-safety information, audit records, deletion-processing records, backups. The repository documents concrete periods: report evidence and quarantine copies 90 days after resolution or release; username reservation 90 days; deletion records 30 days; provider backups for a limited period; operator recovery copies with no enforced expiry (owner-verified 2026-11-27); data-export archives 7 days; legal holds up to 1 year. Proposed wording already exists in `docs/launch/privacy-policy-draft-account-deletion.md` (DRAFT, with its own legal-review notes). |
-| Privacy 1, consent and age records | Not mentioned. | Sign-up now records the Terms and Privacy versions agreed to, the confirmed minimum age (18) and a timestamp, kept until the account is deleted. |
-| Privacy 1, waitlist | Not mentioned. | The waitlist stores name, email and an optional reserved username, submitted through the Framer website form. |
-| Privacy 1, viewing activity | "User interactions" only. | Item views are recorded per viewer (viewer, item, time) to count views for item owners. |
-| Privacy 4, service providers | Names only Supabase. | Resend sends waitlist and invite emails (and internal alerts), and delivers Supabase Auth emails (password reset) through Supabase custom SMTP, from no-reply@cachecase.com (owner-verified 2026-11-27). Framer hosts the website and its form, and its built-in analytics are active. Addressed in the current draft; see `legal-policy-review-items.md` §3. |
-| Privacy 7, rights | Access and deletion. | Download My Data exists in the app. Decide whether to name it, as the Terms already mention data export. |
+Counsel's decisions are listed, clause by clause, in `legal-attorney-review-package.md`:
 
-### Editorial notes (no legal effect; change only with owner approval)
+- §4: DMCA agent, postal address, operator identity, limitation of liability, governing law and venue, a future LLC.
+- §6: recovery copies, Supabase backups, Framer analytics, account deletion and consent records, TestFlight feedback in Slack.
 
-- Privacy 8 says deletion options are in "account settings". In the app they are under **Dashboard → Account & Security**.
-- Terms 17 has two near-identical consecutive sentences about applicable law; Terms 15 likewise.
-- The Guidelines don't restate 18+. Not required, because the Terms make them part of the agreement.
-- Registry wording is now conditional ("if and when … available") in both places. The Terms don't mention the Registry.
+Its §7 lists the text change that follows each decision. "Approved as drafted" is a valid answer to each.
 
-Nothing in this list is applied in the bundled documents. They match the review drafts exactly.
+The editorial notes previously listed here have been applied to the drafts.
 
 ## 2. Publication plan
 

@@ -1,8 +1,8 @@
 # CacheCase: legal approval package for attorney review
 
-**Prepared:** November 29, 2026 · **For:** reviewing counsel · **Status:** all three documents are unapproved **drafts**
+**Prepared:** November 29, 2026 · **Updated:** December 3, 2026 (Privacy Policy: TestFlight feedback in Slack, section 6.5) · **For:** reviewing counsel · **Status:** all three documents are unapproved **drafts**
 
-**Text basis:** Git commit `7e3d97d` ("docs(legal): align privacy and terms with verified operations"). The full documents in Appendices A–C, and the Terms excerpts in section 3, were generated from the text bundled in the app (`lib/legal-documents/*.ts`). If counsel requests changes, the app text is edited and this package is regenerated, so the reviewed text and the shipped text stay the same.
+**Text basis:** Terms of Service and Community Guidelines: Git commit `7e3d97d` ("docs(legal): align privacy and terms with verified operations"). Privacy Policy: the same text plus the TestFlight feedback disclosure in section 6.5, in the commit "docs(legal): disclose TestFlight feedback processing in Slack". The full documents in Appendices A–C, and the Terms excerpts in section 3, were generated from the text bundled in the app (`lib/legal-documents/*.ts`). If counsel requests changes, the app text is edited and this package is regenerated, so the reviewed text and the shipped text stay the same.
 
 Nothing in this package is legal advice. It sets out the drafts, the facts behind them, and the decisions we need from you.
 
@@ -215,6 +215,22 @@ The facts below were verified by the owners on November 26–27, 2026. The relev
 - Must proof of agreement (consent records) survive account deletion? Today it is deleted. If it must survive, the code and Privacy §6 both change.
 - Should the child-safety preservation language cite 18 U.S.C. §2258A, or stay general?
 
+### 6.5 TestFlight feedback forwarded to Slack
+**Facts** (from the deployed `testflight-feedback-webhook`, reviewed December 2026):
+- When a tester submits feedback in TestFlight (a screenshot submission, or a crash report with a comment), Apple notifies a CacheCase server function. The function fetches the submission from App Store Connect and posts it to a channel in the CacheCase team's Slack workspace.
+- The Slack message contains: the tester's name as shown in TestFlight, or their email address if no name is available; the submission time; device model and iOS version; app version and build number; the written comment; the attached screenshots, displayed in Slack from links Apple provides; and Apple's feedback ID. Crash logs themselves are not forwarded.
+- Nothing is stored in CacheCase's database. The feedback is not linked to the tester's CacheCase account, so account deletion does not remove it from Slack.
+- **Not confirmed:** the Slack workspace's plan and message-retention settings; whether Slack keeps its own copy of the screenshot images (Slack displays images from the links in the message); and who besides the two operators can read the channel.
+
+**Current text:** Privacy §1 ("Technical and Security Information", final paragraph), §2 (a use: reviewing beta feedback), §4 (Slack listed as a service provider) and §6 ("TestFlight feedback": no fixed retention period; depends on the workspace's settings; not deleted with the account).
+
+**Questions:**
+- Is the disclosure sufficient, and is it right to describe Slack as a service provider in §4?
+- Must a retention period be set for feedback in Slack before publication, or is "no fixed period" acceptable, as for the recovery copies (6.1)?
+- Should the policy say who can see forwarded feedback, or should the owners first restrict the channel and then state it?
+- Is the screenshot description ("shown in Slack through links provided by Apple") accurate enough, given that Slack may keep its own copies of images it displays?
+- Should testers be told how to ask for their feedback to be removed from Slack, given that account deletion does not reach it?
+
 ## 7. Changes that follow from each decision
 
 Every text change is made in `lib/legal-documents/*.ts`. The tests (`node --test lib/legal-documents/legal-documents.test.ts`) pin word counts and key wording, so they are updated in the same change. Regenerate this package afterwards.
@@ -232,6 +248,7 @@ Every text change is made in `lib/legal-documents/*.ts`. The tests (`node --test
 | 6.2 Supabase | No change. | Edit the backup sentence in Privacy §6. |
 | 6.3 Framer | No change. | Add cookie wording, or a site notice, in Privacy §1. Any banner is configured in Framer. |
 | 6.4 Deletion and consent records | No change. | If consent records must survive, change the deletion code, then Privacy §§6 and 9 and Terms §10. |
+| 6.5 TestFlight feedback in Slack | No change. | Edit Privacy §1, §4 or §6. A retention period or access restriction is set in Slack first, then stated; a change to what is forwarded is made in the webhook first. |
 
 **For every outcome, publishing then follows the same steps:**
 1. Set the publication date in each document's date lines, set its status to `published`, and set its version to the ISO date. Do the same in both consent-version files.
@@ -245,7 +262,6 @@ These are tracked in `docs/launch/legal-policy-review-items.md`. Your view is we
 
 - **Moderation notes and child-safety evidence:** no approved retention period. The drafts say "no fixed period" and "as long as legally needed".
 - **Unredeemed waitlist signups:** kept until deleted on request; no fixed period.
-- **TestFlight feedback:** whether the feedback webhook stores data on CacheCase systems is still being confirmed. Privacy §1 currently describes only what Apple provides.
 - **Photo metadata:** uploaded images may keep EXIF data, including GPS. Privacy §1 warns users about this.
 - **Business-transfer clause (Privacy §4):** "In connection with a merger, acquisition, business restructuring, or transfer of assets". Is this appropriate with no entity?
 - **Legal holds:** is "up to one year at a time" (Privacy §6) acceptable wording?
@@ -339,6 +355,8 @@ The CacheCase app does not currently use third-party analytics or crash-reportin
 
 If you test CacheCase through Apple’s TestFlight, Apple may provide us with crash reports and any feedback, including screenshots, that you choose to submit.
 
+When you submit feedback through TestFlight, including feedback sent with a crash report, it is automatically forwarded to the CacheCase team’s workspace in Slack, a team messaging service. The forwarded message includes your name as shown in TestFlight (or, if no name is available, your email address), when you submitted the feedback, your device model and iOS version, the CacheCase app version and build number, your written feedback, any screenshots you attached, shown in Slack through links provided by Apple, and Apple’s reference number for the feedback. We use this information to review beta feedback, troubleshoot problems, and improve CacheCase.
+
 ##### Website Visits
 
 Our website, cachecase.com, is hosted by Framer. When you visit it, Framer’s built-in website analytics provide us with information about how the website is used, including pages viewed, visitor counts, the websites that referred visitors, device categories (such as mobile or desktop), and approximate geographic location. Framer also processes technical information, such as IP addresses, as needed to deliver and analyze the website. We have not added any other tracking scripts to the website. Framer’s handling of this information, including any use of cookies or similar technologies, is also described in Framer’s own privacy policy.
@@ -359,6 +377,7 @@ We use collected information to:
 - Understand how our website is used
 - Send account and service emails, such as waitlist confirmations, invitations, and password-reset codes
 - Provide customer support
+- Review TestFlight beta feedback, troubleshoot problems, and improve CacheCase
 - Investigate reports and enforce our Terms of Service and Community Guidelines
 - Detect fraud, abuse, and unauthorized access
 - Provide Download My Data and process account deletion
@@ -386,6 +405,7 @@ We use the following service providers to operate CacheCase:
 - Supabase, which provides account authentication, our database, file storage, and server functions
 - Resend, which delivers our emails: account emails from our authentication system, such as password-reset codes, and emails such as waitlist confirmations and invitations
 - Framer, which hosts the CacheCase website, including the waitlist form, and provides its built-in website analytics
+- Slack, a team messaging service, where our team receives and reviews feedback submitted through TestFlight
 
 Account emails, such as password-reset codes, are sent from no-reply@cachecase.com. That address does not receive replies; please contact info@cachecase.com instead.
 
@@ -428,6 +448,8 @@ We keep personal information while your account is active and as needed to provi
 **Item views:** a record of which collector viewed which item is needed for only 30 minutes and is removed after that, usually the next time views are recorded. View totals contain no information about who viewed an item and are deleted with the item.
 
 **Download My Data archives:** deleted 7 days after they are created, or earlier if you request a new archive or delete your account.
+
+**TestFlight feedback:** feedback forwarded to our Slack workspace is kept there; we have not yet set a fixed retention period for it, and how long Slack keeps it also depends on our Slack workspace’s settings. This feedback is not linked to your CacheCase account, so deleting your account does not delete it.
 
 **Report evidence:** kept while a report is open and for at least 90 days after it is resolved. After that it becomes eligible for deletion, which our administrators carry out through a manual review process, so it may be kept longer.
 

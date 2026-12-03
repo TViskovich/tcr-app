@@ -2,6 +2,10 @@
 
 For CacheCase admins and the on-call operator. It covers how moderated media leaves public storage, how to watch the queue, what to do with a flagged job, how to restore media, and how to clean up orphaned share snapshots.
 
+**Production status (checked 2026-12-03):** the database migrations for this feature are applied in production (production is at migration 141, `20261204120000`, applied 2026-11-17), and its Edge Functions are deployed (`admin-media-quarantine`, `admin-media-restore`, `media-quarantine-scheduled`; all v1, deployed 2026-11-15). Not verified, because it needs the production database: whether the automatic scheduler and the `media-quarantine-worker` job are switched on. Check them on the admin monitoring dashboard before relying on them.
+
+The original status below describes the state at the time of writing.
+
 **Status (2026-11-12):** built and tested on a local stack only. Nothing is deployed and there is no admin UI yet. An automatic scheduler exists (section 8) but is **off everywhere**; until it is approved and switched on, every command below is a manual admin call.
 
 ## 1. How it works
