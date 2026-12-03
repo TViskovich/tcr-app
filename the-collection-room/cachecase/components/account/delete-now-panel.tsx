@@ -86,7 +86,7 @@ export function DeleteNowPanel() {
             <Text style={styles.body}>• Messages others sent you stay with them; the conversation shows “Deleted account”.</Text>
             <Text style={styles.body}>• There is no recovery period and no way to cancel once it starts.</Text>
             <Text style={styles.body}>• Your username can’t be used by anyone for 90 days.</Text>
-            <Text style={styles.body}>• Copies in our backups are removed within 7 days.</Text>
+            <Text style={styles.body}>• Your information may remain in backups and in our recovery copies, which have no fixed expiration date. The Privacy Policy has the details.</Text>
             <Text style={styles.body}>• Download My Data first if you want a copy.</Text>
           </View>
           <Text style={styles.label}>Password</Text>

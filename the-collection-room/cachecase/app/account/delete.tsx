@@ -90,7 +90,7 @@ export default function DeleteAccountScreen() {
                 <Bullet>Copies of your items in other collectors’ posts are removed; their posts stay.</Bullet>
                 <Bullet>Messages others sent you stay with them; the conversation shows “Deleted account”.</Bullet>
                 <Bullet>Your username can’t be used by anyone for 90 days.</Bullet>
-                <Bullet>Copies in our backups are removed within 7 days after that.</Bullet>
+                <Bullet>Your information may remain in backups and in our recovery copies, which have no fixed expiration date. The Privacy Policy has the details.</Bullet>
               </View>
               <Text style={styles.note}>
                 Want a copy first? Use Download My Data in your Dashboard — it also stays available during the{' '}

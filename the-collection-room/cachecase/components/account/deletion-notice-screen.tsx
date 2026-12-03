@@ -17,7 +17,7 @@ const COPY: Record<DeletionNotice['state'], { title: string; body: string; done:
   completed: {
     title: 'Your account has been deleted',
     body:
-      'Your CacheCase account, your content and your photos have been permanently deleted. Copies in our backups are removed within 7 days. Thanks for collecting with us.',
+      'Your CacheCase account, your content and your photos have been permanently deleted. Some of your information may remain in backups and in our recovery copies, which have no fixed expiration date. The Privacy Policy has the details. Thanks for collecting with us.',
     done: true,
   },
   failed: {

@@ -125,7 +125,7 @@ export function PolicyAcknowledgmentScreen() {
             </Pressable>
           </>
         ) : (
-          <View style={styles.card} accessibilityRole="alert">
+          <View style={[styles.card, styles.notice]} accessibilityRole="alert">
             <Text style={styles.body}>
               This version of CacheCase doesn’t include the current policies. Update CacheCase to review and accept them.
             </Text>
@@ -184,6 +184,8 @@ const styles = StyleSheet.create({
     borderRadius: 14, backgroundColor: PV2.collectorPanelBg, borderWidth: 1, borderColor: PV2.collectorPanelBorder,
     overflow: 'hidden', padding: 0,
   },
+  // The update-required notice holds text, unlike the document list's rows.
+  notice: { padding: 16 },
   row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14, minHeight: 44 },
   rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: PV2.collectorPanelBorder },
   rowTitle: { flex: 1, color: PV2.textPrimary, fontSize: 16, fontWeight: '500' },

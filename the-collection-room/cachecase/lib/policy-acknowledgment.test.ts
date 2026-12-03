@@ -84,6 +84,22 @@ test('an app build without the required documents asks for an update instead of 
   assert.match(client, /status\.termsVersion === app\.terms_version\s*&& status\.privacyVersion === app\.privacy_version\s*&& status\.guidelinesVersion === app\.guidelines_version/);
 });
 
+test('the screen renders exactly one of two states: confirmations + Accept, or the update-required notice', () => {
+  const branch = screen.slice(screen.indexOf('{canAgree ? ('), screen.indexOf('<SupportEmailLine'));
+  const [agreeState, updateState] = branch.split(/\)\s*:\s*\(/);
+  assert.ok(agreeState && updateState, 'a two-way branch on canAgree');
+  assert.equal((agreeState.match(/<Checkbox\b/g) ?? []).length, 2, 'two confirmations when the build can agree');
+  assert.match(agreeState, /testID="policy-acknowledgment-accept"/);
+  assert.doesNotMatch(updateState, /<Checkbox\b|Accept and Continue/, 'no way to agree from a build without the documents');
+  assert.match(updateState, /This version of CacheCase doesn’t include the current policies\./);
+});
+
+test('the update-required notice is padded (the document card has none, for its full-width rows)', () => {
+  assert.match(screen, /<View style=\{\[styles\.card, styles\.notice\]\} accessibilityRole="alert">/);
+  assert.match(screen, /notice: \{ padding: 16 \}/);
+  assert.match(screen, /overflow: 'hidden', padding: 0,/);
+});
+
 test('sign-out, support, Download My Data and Delete Account stay available', () => {
   assert.match(screen, /onPress=\{handleSignOut\}/);
   assert.match(screen, /<SupportEmailLine /);
