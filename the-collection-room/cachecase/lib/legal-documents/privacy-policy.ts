@@ -1,7 +1,7 @@
 import { CACHECASE_PRIVACY_POLICY_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Privacy Policy — publication-ready DRAFT (not approved).
+// CacheCase Privacy Policy — published, effective December 4, 2026 (approved by the owners; not reviewed by an attorney).
 //
 // Revised from the review draft ("CacheCase_Privacy_Policy_Revised_FOR_REVIEW.pdf")
 // to describe what CacheCase actually does, verified against the code (see
@@ -18,10 +18,10 @@ import type { LegalDocument } from './types.ts';
 export const PRIVACY_POLICY: LegalDocument = {
   id: 'privacy-policy',
   title: 'CacheCase Privacy Policy',
-  status: 'draft',
-  version: 'draft',
+  status: 'published',
+  version: '2026-12-04',
   url: CACHECASE_PRIVACY_POLICY_URL,
-  dateLines: ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'],
+  dateLines: ['Effective Date: December 4, 2026', 'Last Updated: December 4, 2026'],
   blocks: [
     {
       kind: 'paragraph',

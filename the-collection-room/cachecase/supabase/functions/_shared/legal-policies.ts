@@ -17,13 +17,12 @@
 import { isLocal } from './service-key.ts';
 
 export const POLICY_VERSIONS = {
-  // Revised review draft — Effective Date "To be assigned upon publication".
-  termsOfService: 'draft',
-  // Revised review draft — materially changed since the November 11, 2026
-  // publication; its new effective date hasn't been approved.
-  privacyPolicy: 'draft',
-  // Revised review draft — Effective Date "To be assigned upon publication".
-  communityGuidelines: 'draft',
+  // Published December 4, 2026.
+  termsOfService: '2026-12-04',
+  // Published December 4, 2026 (replaces the November 11, 2026 version).
+  privacyPolicy: '2026-12-04',
+  // Published December 4, 2026.
+  communityGuidelines: '2026-12-04',
 } as const;
 
 export const MINIMUM_AGE = 18;

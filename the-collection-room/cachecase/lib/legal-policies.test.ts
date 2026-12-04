@@ -128,11 +128,8 @@ test('a version is either an approved date or exactly "draft"', () => {
   for (const v of Object.values(POLICY_VERSIONS)) assert.match(v, /^(\d{4}-\d{2}-\d{2}|draft)$/);
 });
 
-// Release gate, reported as TODO until it is done: neither revised document
-// has an approved Effective Date yet (see also
-// lib/legal-documents/legal-documents.test.ts).
-test('the agreed documents have approved Effective Dates (YYYY-MM-DD), not "draft"',
-  { todo: 'set both once the revised Terms and Privacy Policy are approved and published' }, () => {
+// Release gate: the agreed documents have their Effective Dates.
+test('the agreed documents have approved Effective Dates (YYYY-MM-DD), not "draft"', () => {
     assert.match(POLICY_VERSIONS.termsOfService, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(POLICY_VERSIONS.privacyPolicy, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(POLICY_VERSIONS.communityGuidelines, /^\d{4}-\d{2}-\d{2}$/);

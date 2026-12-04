@@ -1,7 +1,7 @@
 import { CACHECASE_TERMS_OF_SERVICE_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Terms of Service — publication-ready DRAFT (not approved).
+// CacheCase Terms of Service — published, effective December 4, 2026 (approved by the owners; not reviewed by an attorney).
 //
 // Revised from the review draft ("CacheCase_Terms_of_Service_Revised_FOR_REVIEW.pdf").
 // Sections 10, 11, 15, 17 and 18 contain legal language drafted without
@@ -19,10 +19,10 @@ import type { LegalDocument } from './types.ts';
 export const TERMS_OF_SERVICE: LegalDocument = {
   id: 'terms-of-service',
   title: 'CacheCase Terms of Service',
-  status: 'draft',
-  version: 'draft',
+  status: 'published',
+  version: '2026-12-04',
   url: CACHECASE_TERMS_OF_SERVICE_URL,
-  dateLines: ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'],
+  dateLines: ['Effective Date: December 4, 2026', 'Last Updated: December 4, 2026'],
   blocks: [
     { kind: 'paragraph', text: 'Welcome to CacheCase.' },
     {

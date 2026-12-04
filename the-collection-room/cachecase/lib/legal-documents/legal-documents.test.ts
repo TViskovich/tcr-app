@@ -38,9 +38,9 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 // docs/launch/legal-policy-review-items.md). A change here means the bundled
 // text changed: review the change and update these together.
 test('each document is complete: the source word count, nothing truncated', () => {
-  assert.equal(words(PRIVACY_POLICY), 2967, 'Privacy Policy');
-  assert.equal(words(TERMS_OF_SERVICE), 2767, 'Terms of Service');
-  assert.equal(words(COMMUNITY_GUIDELINES), 1763, 'Community Guidelines');
+  assert.equal(words(PRIVACY_POLICY), 2963, 'Privacy Policy');
+  assert.equal(words(TERMS_OF_SERVICE), 2763, 'Terms of Service');
+  assert.equal(words(COMMUNITY_GUIDELINES), 1759, 'Community Guidelines');
 });
 
 test('every numbered section is present, in order', () => {
@@ -88,14 +88,13 @@ test('a published document has a real Effective Date that is its version, and no
   }
 });
 
-test('every draft carries both date lines, unassigned (no invented dates)', () => {
-  // The earlier published Privacy Policy was dated November 11, 2026; the
-  // revision is material, so it gets a new date on the day it is published.
+test('all three documents are published with the same Effective Date (December 4, 2026)', () => {
   for (const d of Object.values(LEGAL_DOCUMENTS)) {
-    assert.deepEqual(d.dateLines, ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'], d.id);
-    assert.equal(d.status, 'draft', d.id);
-    assert.equal(d.version, 'draft', d.id);
+    assert.deepEqual(d.dateLines, ['Effective Date: December 4, 2026', 'Last Updated: December 4, 2026'], d.id);
+    assert.equal(d.status, 'published', d.id);
+    assert.equal(d.version, '2026-12-04', d.id);
   }
+  // The earlier Privacy Policy was dated November 11, 2026; this one replaces it.
   assert.doesNotMatch(documentText(PRIVACY_POLICY).join('\n'), /November 11, 2026/);
 });
 
@@ -108,10 +107,8 @@ test('a document with placeholders is marked draft (never presented as final)', 
   }
 });
 
-test('the drafts’ outstanding placeholders are exactly the known ones', () => {
-  assert.deepEqual(documentPlaceholders(TERMS_OF_SERVICE), ['To be assigned upon publication']);
-  assert.deepEqual(documentPlaceholders(COMMUNITY_GUIDELINES), ['To be assigned upon publication']);
-  assert.deepEqual(documentPlaceholders(PRIVACY_POLICY), ['To be assigned upon publication']);
+test('the published documents have no placeholders', () => {
+  for (const d of Object.values(LEGAL_DOCUMENTS)) assert.deepEqual(documentPlaceholders(d), [], d.id);
 });
 
 test('placeholder detection catches every drafting form used so far', () => {
@@ -238,17 +235,14 @@ test('Privacy Policy discloses email delivery, website analytics and backup rete
   assert.doesNotMatch(all, /(backups?|recovery cop(y|ies))[^.\n]*(deleted|expire|kept)[^.\n]*(after|for|within) (30|thirty) days/i, 'no 30-day backup deletion is enforced');
 });
 
-// Release gates, reported as TODO until the documents are finalized.
-test('the Privacy Policy revision is published (approved Effective Date)',
-  { todo: 'approve and publish the revised Privacy Policy, then set its version to the approved Effective Date' }, () => {
+// Release gates: the documents are published.
+test('the Privacy Policy revision is published (approved Effective Date)', () => {
     assert.equal(PRIVACY_POLICY.status, 'published');
   });
-test('the Terms of Service is published (dated, no placeholders)',
-  { todo: 'finalize and publish the Terms, then replace the bundled copy and set its version' }, () => {
+test('the Terms of Service is published (dated, no placeholders)', () => {
     assert.equal(TERMS_OF_SERVICE.status, 'published');
   });
-test('the Community Guidelines are published (dated, no placeholders)',
-  { todo: 'finalize and publish the Guidelines, then replace the bundled copy and set its version' }, () => {
+test('the Community Guidelines are published (dated, no placeholders)', () => {
     assert.equal(COMMUNITY_GUIDELINES.status, 'published');
   });
 

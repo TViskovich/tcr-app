@@ -85,8 +85,8 @@ Deno.test('policies count as published only when all three versions are dates', 
   assertEquals(policiesPublished({ termsOfService: d, privacyPolicy: 'draft', communityGuidelines: d }), false);
   assertEquals(policiesPublished({ termsOfService: d, privacyPolicy: d, communityGuidelines: 'draft' }), false);
   assertEquals(policiesPublished({ termsOfService: '', privacyPolicy: d, communityGuidelines: d }), false);
-  // The current (revised review draft) versions are not published.
-  assertEquals(policiesPublished(), false);
+  // The current versions are published.
+  assertEquals(policiesPublished(), true);
 });
 
 Deno.test('draft agreements are allowed only on a local stack that opted in', () => {

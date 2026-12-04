@@ -1,7 +1,7 @@
 import { CACHECASE_COMMUNITY_GUIDELINES_URL } from '../cachecase-website.ts';
 import type { LegalDocument } from './types.ts';
 
-// CacheCase Community Guidelines — publication-ready DRAFT (not approved).
+// CacheCase Community Guidelines — published, effective December 4, 2026 (approved by the owners; not reviewed by an attorney).
 //
 // Revised from the review draft ("CacheCase_Community_Guidelines_Revised_FOR_REVIEW.pdf").
 // Open items for the owners are in docs/launch/legal-policy-review-items.md.
@@ -15,10 +15,10 @@ import type { LegalDocument } from './types.ts';
 export const COMMUNITY_GUIDELINES: LegalDocument = {
   id: 'community-guidelines',
   title: 'CacheCase Community Guidelines',
-  status: 'draft',
-  version: 'draft',
+  status: 'published',
+  version: '2026-12-04',
   url: CACHECASE_COMMUNITY_GUIDELINES_URL,
-  dateLines: ['Effective Date: To be assigned upon publication', 'Last Updated: To be assigned upon publication'],
+  dateLines: ['Effective Date: December 4, 2026', 'Last Updated: December 4, 2026'],
   blocks: [
     { kind: 'heading', text: 'Welcome to CacheCase' },
     {
