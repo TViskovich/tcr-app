@@ -66,6 +66,8 @@ Removing or hiding content queues its files, and the scheduler quarantines them 
 
 ## Child-safety escalation procedure
 
+**The full owner checklist is `child-safety-escalation-checklist.md`:** roles, the exact legal-hold commands, quarantine failures and NCMEC. This section is the summary.
+
 **When it applies:** any report with the reason child safety (always urgent), or anything an admin sees that may sexualise or endanger a minor.
 
 ### Never

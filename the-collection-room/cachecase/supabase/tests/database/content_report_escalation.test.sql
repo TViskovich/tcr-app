@@ -18,7 +18,9 @@ GRANT EXECUTE ON FUNCTION pg_temp.login(uuid) TO authenticated;
 -- One report row of reporter p_reporter on target p_target, as text.
 CREATE FUNCTION pg_temp.rep(p_reporter uuid, p_target uuid) RETURNS text LANGUAGE sql SECURITY DEFINER AS $$
   SELECT string_agg(reason || '|' || priority || '|' || status || '|' || COALESCE(escalated_from_reason, '-')
-                    || '|' || (escalated_at IS NOT NULL)::text, ';' ORDER BY created_at)
+                    || '|' || (escalated_at IS NOT NULL)::text, ';'
+                    -- closed reports first: created_at alone ties inside one test transaction
+                    ORDER BY created_at, status IN ('open', 'reviewing'), reason)
     FROM public.content_reports WHERE reporter_id = p_reporter AND target_id = p_target;
 $$;
 GRANT EXECUTE ON FUNCTION pg_temp.rep(uuid, uuid) TO authenticated;
