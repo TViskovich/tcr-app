@@ -9,7 +9,10 @@ Approved configuration:
 - Automatic media quarantine prepared for activation.
 - The two existing administrators stay unchanged.
 
-> **Approval gate.** Part 0 (the migration) and the two systems are each applied only after both owners approve, in writing, immediately before that part starts. A partial run is fine. Each part can stop at any step, and section 9 undoes it.
+> **Approval gate** (changed 2026-12-04 by owner decision). Routine, tested production operations need **written authorization from Thomas Viskovich alone**, given immediately before each part starts. That covers this document's parts, their rollbacks and later re-runs. Part 0 and Part A were approved by both owners under the earlier two-owner rule; Part B under this one.
+> **Unchanged:** the two-administrator controls that the database enforces for sensitive moderation actions: child-safety enforcement, child-safety legal-hold releases and evidence purges. A decision to report to authorities also still involves both administrators (`moderation-operating-procedure.md`).
+>
+> Each part is applied only after that authorization. A partial run is fine. Each part can stop at any step, and section 9 undoes it.
 >
 > Approved to activate: ____________ (Emilio Gonzales) · ____________ (Thomas Viskovich) · Date/time: __________
 >

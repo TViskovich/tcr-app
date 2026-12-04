@@ -2,34 +2,49 @@
 
 **For:** the two CacheCase administrators (the owners) · **Status:** for owner approval, December 2026.
 
-Both owners have production administrator accounts. Moderation is done in the app: Dashboard → Admin Tools → **Reports** and **Moderation Monitoring**. Once `moderation-alerts-activation.md` has been carried out:
-- alerts go to `info@cachecase.com`;
+Both owners have production administrator accounts. Moderation is done in the app: Dashboard → Admin Tools → **Reports** and **Moderation Monitoring**. Live in production since 2026-12-04 (`moderation-alerts-activation.md`):
+- alerts go to `info@cachecase.com`, checked every 5 minutes;
 - urgent reports alert after 15 minutes;
-- media of removed content is quarantined automatically.
+- media of removed content is quarantined automatically, swept every minute.
+
+**The monitor emails only when something is wrong.** With no open issue it sends nothing, not even a daily summary. Silence is normal; "last check" on Moderation Monitoring is what shows it is running.
 
 This is not legal advice.
 
 ## Who
 
-- **Duty admin:** one owner each day, agreed in advance (rota below). The other owner covers when the duty admin is unavailable.
-- **Both owners can read `info@cachecase.com`,** with notifications on their phones.
-- **Two administrators are always needed for:**
-  - child-safety enforcement (the system requires the second admin);
-  - evidence purges (two different admins);
-  - any decision to report to authorities.
+- **Primary (duty admin):** one owner each day, per the rota below. Does the daily checklist and answers alerts first.
+- **Backup:** the other owner. Takes over if the primary hasn't acknowledged an urgent or critical alert within **1 hour**, or has said they're unavailable. Gives the second-admin confirmation when the system requires it.
+- **Handover:** a one-line message between the owners when the duty changes or either is unreachable (travel, no signal). No content, ids or links in it.
+- **Both owners read `info@cachecase.com`,** with notifications on their phones.
+- **Two administrators are always needed for** (enforced by the database, whoever authorizes deployments):
+  - child-safety enforcement;
+  - releasing child-safety legal holds (request and approval by different admins);
+  - evidence purges.
+- **Both owners also decide together** any report to authorities.
 
-Rota: ________________________________ (fill in)
+| Days | Primary | Backup |
+|---|---|---|
+| Mon, Wed, Fri, Sun | __________ | __________ |
+| Tue, Thu, Sat | __________ | __________ |
 
-## Daily (duty admin)
+(Fill in the names; swap whenever agreed by the handover message.)
 
-1. **Report queue.** Admin Tools → Reports. Review every open report, urgent first. Resolve each one (action or dismiss), or claim it if it needs more time. Aim for no ordinary report open longer than 24 hours.
-2. **Moderation Monitoring.** Check that:
-   - the monitor is **active** and delivery is **on**;
-   - **last check** is within the last 10 minutes;
-   - the quarantine scheduler is **on**, with no **stale** or failed scheduled runs;
-   - there are no open critical or high issues;
-   - Alert delivery shows no failures.
-3. **`info@cachecase.com`.** Read alerts and user messages.
+## Daily (primary, about 10 minutes)
+
+- [ ] **Report queue.** Admin Tools → Reports. Review every open report, urgent first. Resolve each one (action or dismiss), or claim it if it needs more time. Aim for no ordinary report open longer than 24 hours. Read each report's description, not only its reason.
+- [ ] **Moderation Monitoring.** Check that:
+  - the monitor is **active** and delivery is **on**;
+  - **last check** is within the last 10 minutes;
+  - the quarantine scheduler is **on**, with no **stale** or failed scheduled runs;
+  - there are no open critical or high issues;
+  - Alert delivery shows no failures.
+- [ ] **`info@cachecase.com`.** Read alerts and user messages.
+- [ ] **Handover.** If tomorrow's primary changes or you'll be unreachable, send the one-line handover.
+
+**Weekly (either owner):** `admin-snapshot-reconcile` dry run (`media-quarantine-operations-runbook.md` §6).
+
+**Email-delivery check:** once before the beta, then after any change to Resend, the `cachecase.com` domain or the `info@` mailbox (procedure below).
 
 ## Urgent reports
 
@@ -37,7 +52,7 @@ Child-safety, self-harm and violence reports are marked **urgent** automatically
 
 - **Handle the same day, and as fast as possible.** Start as soon as the alert is seen. Acknowledge the issue on Moderation Monitoring so the other owner knows someone is on it. Acknowledging never resolves it.
 - **Immediate risk to someone's safety** (self-harm or violence): contact emergency services (911 in the US) with what you know, then restrict the content and account.
-- **Escalated reports.** If someone reports the same thing again with a more serious urgent reason while their first report is open, the database escalates that report: new reason, **urgent**, original reason kept as "escalated from". This needs migration `20261206120000`; until it is applied in production, a re-report is only "already reported", so read every open report for what it describes, not only its reason.
+- **Escalated reports.** If someone reports the same thing again with a more serious urgent reason while their first report is open, the database escalates that report: new reason, **urgent**, original reason kept as "escalated from". (Migration `20261206120000`, live since 2026-12-04.) Still read every open report for what it describes, not only its reason.
 - An escalated report's age counts from the original report, so it raises the urgent alert at the next check. Treat it as new: it may describe something worse than its first reason did.
 - Re-report details are stored with the report but **not yet shown** on the admin report screen.
 
@@ -48,6 +63,48 @@ Child-safety, self-harm and violence reports are marked **urgent** automatically
   - Check Resend: whether the key was revoked, the domain is still verified, or sending is suspended.
   - Check that `info@cachecase.com` still receives mail.
   - Until fixed, check the dashboard at least twice a day.
+
+## Email-delivery check (no report, no content)
+
+Proves that a mail from `no-reply@cachecase.com` reaches `info@cachecase.com` through Resend. It sends one plain test message and touches nothing in the app or the database. The production alert key is stored only in Supabase and can't be read back, so the check uses a **temporary** key.
+
+1. Resend → API Keys → Create: name `cachecase-delivery-check`, **Sending access**, domain **cachecase.com**. Copy it.
+2. In a terminal (the key is never shown or stored):
+   ```
+   umask 077; H=$(mktemp)
+   printf 'Authorization: Bearer %s\n' "$(pbpaste | tr -d '[:space:]')" > "$H"; pbcopy </dev/null
+   curl -s https://api.resend.com/emails -H @"$H" -H 'Content-Type: application/json' \
+     -d '{"from":"CacheCase <no-reply@cachecase.com>","to":["info@cachecase.com"],"subject":"[CacheCase] Alert delivery check","text":"Routine delivery check for CacheCase moderation alerts. No action needed."}'
+   rm -f "$H"
+   ```
+   Expect `{"id":"…"}`.
+3. **Both owners** confirm it arrived in the inbox (not spam) and that their phones notified them. Resend → Emails shows it as **Delivered**.
+4. **Delete the temporary key** in Resend.
+
+If it lands in spam, mark it "not spam" and add `no-reply@cachecase.com` to contacts on both phones. If it doesn't arrive, check the domain's DNS status in Resend before the beta.
+
+## Manual quarantine recovery: rehearsal
+
+Practises the manual worker call (`media-quarantine-operations-runbook.md` §2) in production **without touching any media**. The worker only acts on queued jobs, so with an empty queue it claims nothing and changes no file and no job. Takes 5 minutes; any admin.
+
+1. Get a session token and the `rpc` helper: `child-safety-escalation-checklist.md` §5.
+2. Read the queue (read-only):
+   ```
+   rpc admin_media_quarantine_overview '{}'
+   rpc admin_media_quarantine_scheduler_status '{}'
+   ```
+   Go on **only if** `oldest_open_at` is `null` and `needs_attention` is `[]`. Otherwise stop: real work is waiting, and the scheduler, or the real recovery below, handles it.
+3. Call the worker by hand, limited to one job:
+   ```
+   curl -s -X POST "$URL/functions/v1/admin-media-quarantine" -H "Authorization: Bearer $TOKEN" -H "apikey: $ANON" \
+     -H 'Content-Type: application/json' -d '{"limit":1}'
+   ```
+   Expect `{"status":"ok","results":[]}`. A `401`/`403` means the token or admin rights are wrong: fix that now, not during an incident.
+4. Run step 2 again: nothing changed. Then `unset TOKEN`.
+
+If a job was queued in the seconds between steps 2 and 3, the call does exactly what the scheduler would have done with it: quarantine media of already-restricted content.
+
+**In a real failure** (scheduler stalled or switched off, an issue open): the same call with `{"limit":10}`, repeated until the overview is empty, after reading `## Failed quarantine jobs` below.
 
 ## Failed quarantine jobs
 
@@ -84,7 +141,7 @@ Removing or hiding content queues its files, and the scheduler quarantines them 
 | 1 | Acknowledge | Moderation Monitoring → the issue → Acknowledge, so the other admin knows | Built |
 | 2 | Assess, minimally | Admin Tools → Reports → the report. Images only through the report-media viewer, which asks for a child-safety confirmation | Built |
 | 3 | Restrict the content | Report screen → Enforcement → hide or remove, reason child safety (needs a note, an explicit confirmation and **the second administrator**) | Built |
-| 4 | Quarantine its files | Automatic within about a minute once automatic quarantine is on; otherwise the manual worker call (runbook §2). Confirm no child-safety quarantine issue stays open | Built (automatic once activated) |
+| 4 | Quarantine its files | Automatic within about a minute (on since 2026-12-04); if it stalls, the manual worker call (runbook §2). Confirm no child-safety quarantine issue stays open | Built, active |
 | 5 | Restrict the account | Enforcement → suspend, reason child safety (second administrator required) | Built |
 | 6 | Preserve | Don't dismiss, purge or delete anything. Child-safety reports, evidence and quarantine copies have no purge date and can't be purged (`moderation-retention-runbook.md`). A legal hold (for example for law enforcement) is placed with the admin database function `admin_place_legal_hold`; the app shows holds but has no button to place one | Built (holds: database function only) |
 | 7 | Report to NCMEC | CyberTipline report (see below) | **Not established** |
@@ -105,12 +162,13 @@ Removing or hiding content queues its files, and the scheduler quarantines them 
 
 ## Owner actions before the beta
 
-- [ ] Fill in the rota and confirm both owners get `info@cachecase.com` notifications.
-- [ ] Approve and carry out `moderation-alerts-activation.md` (separate written approval).
-- [ ] Practise the manual quarantine-worker call once.
+- [ ] Fill in the rota (primary and backup per day).
+- [ ] Run the email-delivery check; both owners confirm it arrived and notified their phones.
+- [x] Carry out `moderation-alerts-activation.md`: done 2026-12-04 (Parts 0, A and B).
+- [ ] Run the manual quarantine recovery rehearsal once.
 - [ ] **NCMEC:**
   - decide who submits CyberTipline reports (named owner, plus a backup);
   - find out how CacheCase registers as an electronic service provider with NCMEC, and whether to do it before the beta;
   - confirm the current legal preservation period and that the built-in preservation (step 6) meets it;
   - write down the reporting steps here once established.
-- [ ] Apply migration `20261206120000` (report escalation) before or together with activating alerts (`moderation-alerts-activation.md`, Part 0).
+- [x] Apply migration `20261206120000` (report escalation): done 2026-12-04 (`moderation-alerts-activation.md`, Part 0).

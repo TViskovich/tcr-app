@@ -38,7 +38,7 @@ Same day. Start as soon as it is seen.
 | 3 | **Immediate danger?** | If a child appears to be at immediate risk, call **911** (or local police) first, with what you know, not the images | — owner action |
 | 4 | **Restrict the content** | Report screen → Enforcement → hide or remove, reason **child safety**, with a note, an explicit confirmation and the **backup's** confirmation. Its files are locked at once: no longer signed, exported or readable | Yes |
 | 5 | **Suspend the account** | **First** note the account id (section 5, "Find the ids"): it can only be looked up by username while the account is visible. Then Enforcement → suspend, reason child safety (backup confirms) | Yes |
-| 6 | **Quarantine and preserve** | Files move into private quarantine automatically (once activated) under a child-safety hold with no end date. Confirm on Moderation Monitoring that no `child_safety_unquarantined` issue is open. Place an explicit child-safety legal hold on the report and the account (section 5). If quarantine fails, see section 4 | Yes (holds: through the API) |
+| 6 | **Quarantine and preserve** | Files move into private quarantine automatically (active since 2026-12-04) under a child-safety hold with no end date. Confirm on Moderation Monitoring that no `child_safety_unquarantined` issue is open. Place an explicit child-safety legal hold on the report and the account (section 5). If quarantine fails, see section 4 | Yes (holds: through the API) |
 | 7 | **Report to the CyberTipline** | Section 6. **Not operational yet** | No |
 | 8 | **Record** | Incident record (below), never the content | — owner action |
 

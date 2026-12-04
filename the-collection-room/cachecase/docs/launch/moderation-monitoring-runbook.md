@@ -6,7 +6,7 @@ For CacheCase admins and the on-call operator. It covers what the monitor watche
 
 The original status below describes the state at the time of writing.
 
-**Status (2026-11-12):** built in Phase 2B M4 steps 5B (monitoring and alerts) and 5C (admin dashboard), and tested only on an isolated local stack. Nothing is deployed. Alert delivery is **off**, and the `moderation-monitor` job is **inactive** everywhere.
+**Status (2026-12-04):** built in Phase 2B M4 steps 5B (monitoring and alerts) and 5C (admin dashboard) and tested on an isolated local stack. **Active in production since 2026-12-04 05:29 UTC** (`moderation-alerts-activation.md`, Part A): email delivery on, urgent threshold 15 minutes, job every 5 minutes.
 
 ## 1. What is watched
 
@@ -64,7 +64,7 @@ All credentials are dedicated to moderation alerts. None of the account-monitori
 
 Reject a request when the signature does not match, when the timestamp is more than 5 minutes off, or when the delivery id has already been accepted. A retry after a failure is a new delivery with a new id.
 
-## 5. Switching delivery on (needs separate written approval; not done anywhere)
+## 5. Switching delivery on (done in production 2026-12-04; a re-run needs the owner authorization in `moderation-alerts-activation.md`)
 
 1. Confirm the target project and that the approval covers it.
 2. Set the function secrets in section 4, and put `moderation_monitor_secret` in Vault next to `project_url`.

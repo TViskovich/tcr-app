@@ -126,9 +126,9 @@ Each candidate is re-checked under a per-path lock immediately before removal. H
 - **CDN and caches.** Removal is verified at the Storage origin only. CDN copies, browser caches (`max-age=3600` on public files) and anything already downloaded may persist. Staging must confirm CDN purge timing before beta.
 - **Scheduler off.** The scheduler (section 8) is built but switched off. Until it is approved and switched on, an admin must run the worker, and queued public files stay public until then.
 
-## 8. Automatic scheduler (built, OFF)
+## 8. Automatic scheduler (ON in production since 2026-12-04)
 
-Built in M4 step 5A (`20261126120000_media_quarantine_scheduler.sql`, Edge Function `media-quarantine-scheduled`) and tested only on an isolated local stack. It runs the same worker as `admin-media-quarantine`, with the same checks, leases, retries and checksums. It does **quarantine work only**: it never restores, purges, resolves reports or suspends accounts.
+Built in M4 step 5A (`20261126120000_media_quarantine_scheduler.sql`, Edge Function `media-quarantine-scheduled`) tested on an isolated local stack, and **active in production since 2026-12-04 05:47 UTC** (`moderation-alerts-activation.md`, Part B). It runs the same worker as `admin-media-quarantine`, with the same checks, leases, retries and checksums. It does **quarantine work only**: it never restores, purges, resolves reports or suspends accounts.
 
 **How it starts work.** Both routes are controlled by one switch, `private.media_quarantine_scheduler_config.enabled`, which is `false` by default:
 
@@ -141,7 +141,7 @@ Built in M4 step 5A (`20261126120000_media_quarantine_scheduler.sql`, Edge Funct
 
 **Records.** Scheduled steps appear in the job history as `actor_kind = scheduler` with a run id and no user id. Admin steps appear as `actor_kind = admin` with the admin's id. Dispatches and runs hold codes, counts and durations only. Admins can read `admin_media_quarantine_scheduler_status()`.
 
-**Activation (needs separate written approval; not done anywhere).**
+**Activation** (done in production 2026-12-04; a re-run needs the owner authorization in `moderation-alerts-activation.md`).
 1. Confirm the target project and that the approval covers it.
 2. Generate a new secret (at least 32 random characters). Set it as the function secret `MEDIA_QUARANTINE_WORKER_SECRET`, and in Vault as `media_quarantine_worker_secret`, next to `project_url`. Never paste it into tickets or chat.
 3. Deploy `media-quarantine-scheduled` with JWT verification off, as `config.toml` says.
