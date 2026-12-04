@@ -1,6 +1,6 @@
 # Moderation email alerts and automatic quarantine: production activation
 
-**Status:** prepared, **not executed**. **Project:** `izlrxenomerfeqhmlyre` (production).
+**Status:** **executed** 2026-12-04: Part 0 at 05:16 UTC, Part A at 05:29 UTC, Part B at 05:47 UTC (records under the approval gate). **Project:** `izlrxenomerfeqhmlyre` (production).
 
 Approved configuration:
 - Moderation alerts to `info@cachecase.com`, from `no-reply@cachecase.com`, through Resend.
@@ -26,6 +26,20 @@ Approved configuration:
 > - Threshold 15 min, delivery on and job 4 active (config changes 1–2, by `postgres`).
 > - Scheduled runs at 05:30, 05:35 and 05:40 all `succeeded`, and `last_check_at` advanced each time. There were 0 open issues, no delivery error and no summary due, so no email dispatch was needed yet (0 dispatches).
 > - Job 3, the quarantine switch and the policy requirements (0 rows) are unchanged.
+>
+> **Part B authorized** (automatic media quarantine) by **Thomas Viskovich alone**, in writing in the deployment session, 2026-12-04. He stated that the owners have removed the second-owner approval requirement for routine, tested production operations. Emilio Gonzales did not sign this step, and this record does not claim he did. The gate wording above ("both owners") has not been changed. Child-safety enforcement and hold releases still need two administrators, because the database enforces that.
+>
+> **Part B applied** 2026-12-04 05:47 UTC from `36bccce`:
+> - **Preflight:**
+>   - Part A was healthy (job 4 runs succeeded, last check within 5 min, no delivery error, 0 open issues). Job 3 was inactive, the switch off, 0 quarantine jobs, 0 open reports.
+>   - `media-quarantine-scheduled` is the same bundle (`ed832dc5…`) verified equal to the repository, which hasn't changed since.
+>   - Every function's version number went up by 2 with unchanged bundle hashes. That is the redeploy from the two Part A `secrets set` calls, not a code change.
+>   - 144 migrations, 0 policy requirement rows, 0 group objects.
+> - The Vault `media_quarantine_worker_secret` was generated in the database and copied to `MEDIA_QUARANTINE_WORKER_SECRET`; no value was printed.
+> - Step 6 passed: 401 without the secret; `{"status":"skipped","reason":"disabled"}` with it.
+> - Switch on (scheduler change 1, by `postgres`) and job 3 active.
+> - Step 8 at 05:58 UTC: job 3 had run 11 times since activation, all `succeeded`; job 4 had run twice, both `succeeded`; last check 05:55; no delivery error; 0 open issues; 0 quarantine jobs (nothing to quarantine yet, so the scheduler has nothing to dispatch). Job 1 also succeeded.
+> - Part A configuration untouched; legal consent enforcement still off.
 
 ## Preflight (read-only, 2026-12-03)
 
