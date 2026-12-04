@@ -12,6 +12,12 @@ Approved configuration:
 > **Approval gate.** Part 0 (the migration) and the two systems are each applied only after both owners approve, in writing, immediately before that part starts. A partial run is fine. Each part can stop at any step, and section 9 undoes it.
 >
 > Approved to activate: ____________ (Emilio Gonzales) · ____________ (Thomas Viskovich) · Date/time: __________
+>
+> **Part 0 approved** (the three migrations only, on `izlrxenomerfeqhmlyre`): both owners, Emilio Gonzales and Thomas Viskovich, as reported in writing in the deployment session, 2026-12-04 05:14 UTC. Backup: the Supabase daily backup of 2026-12-03 08:58 UTC; no extra local backup. Parts A and B are **not** approved.
+>
+> **Part 0 applied** 2026-12-04 05:16 UTC from `ec52fc5`, with `supabase db push --linked` (CLI 2.118.0, exit 0). The dry run immediately before listed exactly the three files. Checks: 144 migrations, latest `20261206120000`; the 3 escalation columns; 0 policy requirement rows and 0 acceptances; 0 escalated reports; 0 group objects; jobs and both switches unchanged; invite functions and `submit_report` unchanged; `redeem-waitlist-invite` still v11. All ten affected function definitions are identical to the tested 144-migration stack.
+>
+> **Part A approved** (moderation email alerts only: `info@cachecase.com` from `no-reply@cachecase.com` through a Resend sending-only key; 5-minute monitor; 15-minute urgent threshold; job 4 activated): both owners, as reported in writing in the deployment session, 2026-12-04. Part B (automatic quarantine) and legal consent enforcement are **not** approved.
 
 ## Preflight (read-only, 2026-12-03)
 
