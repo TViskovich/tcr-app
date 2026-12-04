@@ -15,8 +15,8 @@ The owners' approval checklist is `legal-owner-approval-checklist.md`. The worki
 - **The existing-account gate is built but OFF.** It only applies once the owners add a row to `private.policy_requirements` (section 4, step 8). Without that row nothing changes for anyone.
 - **cachecase.com still shows the previous versions.** It is built in Framer, not in this repository.
 - **Production** (checked 2026-12-03, read-only):
-  - It runs `redeem-waitlist-invite` **v11** (deployed 2026-11-15), which records no consent or age.
-  - Its database is at migration 141 (`20261204120000`, applied 2026-11-17), so the two consent migrations are not applied. Section 4, step 2 confirms this before anything is pushed.
+  - It runs the pre-consent `redeem-waitlist-invite` (code of `7c30c18`, deployed 2026-11-15 as v11; now shown as v14 only because setting function secrets redeploys every function), which records no consent or age.
+  - Its database is at **144 migrations**: both consent migrations were applied on 2026-12-04 05:16 UTC with the moderation fix (`moderation-alerts-activation.md`, Part 0). `private.policy_requirements` is empty and `policy_acceptances` has 0 rows, so nothing is enforced. Section 4, steps 2–3 are therefore "confirm already applied".
 
 ## 1. Decisions needed before publication
 
@@ -71,6 +71,33 @@ Do these in order. Nothing goes live until every step before it passes.
 9. **Commit** steps 2–4 (one commit), then continue with the rollout in section 4.
 
 If the website and the app ever disagree, the check in step 8 fails. Fix the website, not the bundled text, unless the approved text itself changed.
+
+## 2a. Publication day: December 4, 2026 (version `2026-12-04`)
+
+Owner decisions D1–D10 are recorded in `legal-owner-approval-checklist.md`. Start only when the checklist is complete and signed, the `info@` test (D9) has passed, and Framer can be published **the same day** (D10). The script accepts only the machine's local date, so run steps 1–6 and the Framer publication between 00:00 and 23:59 Pacific on December 4. If Framer can't go live that day, stop before step 1 and pick a new date.
+
+Run from `the-collection-room/cachecase`, on `main` with a clean tree:
+
+1. **Preview:** `node scripts/legal/prepare-publication.ts 2026-12-04`. It must list exactly these 8 files and write nothing:
+   - `lib/legal-documents/privacy-policy.ts`, `terms-of-service.ts`, `community-guidelines.ts`;
+   - `lib/legal-policies.ts`, `supabase/functions/_shared/legal-policies.ts`;
+   - `lib/legal-documents/legal-documents.test.ts`, `lib/legal-policies.test.ts`, `supabase/functions/_shared/legal-policies.test.ts`.
+2. **Apply:** `node scripts/legal/prepare-publication.ts 2026-12-04 --apply`. This also turns the test release gates into ordinary tests (section 2, step 4 needs no hand edits).
+3. **Checks** (section 6):
+   ```
+   node --test lib/*.test.ts lib/legal-documents/*.test.ts                    # 0 fail, 0 todo
+   deno test --no-lock --allow-env supabase/functions/_shared/ supabase/functions/account-export/collect.test.ts
+   npx tsc --noEmit -p .
+   node scripts/deploy/check-policy-release.ts                                # must print READY … 2026-12-04
+   ```
+   A rehearsal at `d1b61e1` (dated 2026-12-03, discarded) gave: 184/184 unit tests, 80/80 Deno tests, READY.
+4. **Commit** the 8 files: `docs(legal): publish policies effective 2026-12-04`.
+5. **Export for Framer:** `node scripts/legal/export-policies.ts dist/legal`. It writes `privacy-policy`, `terms-of-service` and `community-guidelines` as `.html` and `.md`, with no `DRAFT-PREVIEW` in the names. **Use only these files.** Text staged in Framer from the earlier draft previews still says "To be assigned upon publication", so it must be replaced.
+6. **Publish in Framer** (same day): replace the text of `/privacy-policy`, `/terms-of-service` and `/community-guidelines` with the exported files, keeping the page paths. Check the staging preview, then publish.
+7. **Verify the live site:** `node scripts/legal/check-published-policies.ts` must show ✓ for all three. If any page differs, fix the website, not the bundled text.
+8. **Then** section 4: build 24 from the step 4 commit, external review, and only after approval the function deploy and activation (`INSERT … VALUES ('2026-12-04', '2026-12-04', '2026-12-04', 18, …)`, printed by `check-policy-release.ts`).
+
+**If anything fails before step 6,** reset the 8 files (`git checkout -- <files>`, or revert the step 4 commit) and nothing public has changed. After step 6 the website and app must match; re-run step 7 until they do.
 
 ## 3. Versioning rules
 
@@ -169,7 +196,7 @@ Update the assertion "the existing redeem function is unchanged: still service r
 | Command | When |
 |---|---|
 | `node --test lib/*.test.ts lib/legal-documents/*.test.ts` | Every change |
-| `deno test --no-lock supabase/functions/_shared/ supabase/functions/account-export/collect.test.ts` | Every change |
+| `deno test --no-lock --allow-env supabase/functions/_shared/ supabase/functions/account-export/collect.test.ts` | Every change. `--allow-env` is required: `_shared/recent-auth.test.ts` reads `ACCOUNT_RECENT_AUTH_SECONDS` and fails without it |
 | `npx tsc --noEmit -p .` | Every change |
 | `supabase test db supabase/tests/database/{signup_policy_consent,policy_acknowledgment}.test.sql` | Local stack (transactional) |
 | `CACHECASE_STACK_WORKDIR=<isolated> node scripts/integration/invite-password.ts` | Isolated local stack, with functions served using `CACHECASE_LOCAL_ALLOW_DRAFT_POLICIES=1` while the versions are drafts |
