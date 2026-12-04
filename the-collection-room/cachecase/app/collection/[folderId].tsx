@@ -2552,6 +2552,7 @@ export default function CollectionFolderScreen() {
           onClose={() => setTagSheetVisible(false)}
           target={{ kind: 'collection', id: folderId }}
           ownerId={folder?.user_id}
+          ownerUsername={ownerProfile?.username ?? null}
           contentTitle={folderTitle}
         />
       ) : null}

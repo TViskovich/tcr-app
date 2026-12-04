@@ -1,11 +1,17 @@
-import { Modal, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
 
 import { Image } from 'expo-image';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IconSymbol } from '@/components/ui/icon-symbol';
+import {
+  isPhotoZoomed,
+  photoViewerBackdropOpacity,
+  photoViewerDragOffset,
+  shouldDismissPhotoViewer,
+} from '@/lib/photo-viewer-dismiss';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 5;
@@ -42,6 +48,11 @@ type Props = {
 // double-tap-to-zoom, no background-tap-to-dismiss, no multi-image
 // paging. The Card Details form is what the user returns to; this is for
 // looking, not editing.
+//
+// Also the DM photo and post image viewer. Ways out: the close button, and
+// (when not zoomed) dragging the photo down — iOS gives a transparent Modal
+// no system dismiss gesture (lib/photo-viewer-dismiss.ts). The content has
+// its own GestureHandlerRootView, like the app's other gesture sheets.
 export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -54,6 +65,9 @@ export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
   const savedTranslateY = useSharedValue(0);
   const pinchOriginX = useSharedValue(0);
   const pinchOriginY = useSharedValue(0);
+  // Swipe-down-to-dismiss (only when the photo isn't zoomed).
+  const dragY = useSharedValue(0);
+  const scaleAtPanStart = useSharedValue(1);
 
   const pinch = Gesture.Pinch()
     .onStart((e) => {
@@ -84,12 +98,29 @@ export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
   // at scale 1, maxOffset is exactly 0, so any one-finger drag clamps
   // straight back to 0 regardless of translationX/Y — the gesture is
   // always "on" but genuinely inert until the image is actually zoomed.
+  //
+  // Unzoomed, the same pan drags the photo down to dismiss instead.
   const pan = Gesture.Pan()
+    .onStart(() => {
+      scaleAtPanStart.value = scale.value;
+    })
     .onUpdate((e) => {
+      if (!isPhotoZoomed(scaleAtPanStart.value)) {
+        dragY.value = e.numberOfPointers > 1 ? 0 : photoViewerDragOffset(e.translationY);
+        return;
+      }
       translateX.value = clampPanAxis(savedTranslateX.value + e.translationX, scale.value, windowWidth);
       translateY.value = clampPanAxis(savedTranslateY.value + e.translationY, scale.value, windowHeight);
     })
-    .onEnd(() => {
+    .onEnd((e) => {
+      if (!isPhotoZoomed(scaleAtPanStart.value)) {
+        if (shouldDismissPhotoViewer(scaleAtPanStart.value, e.translationY, e.velocityY)) {
+          runOnJS(handleClose)();
+        } else {
+          dragY.value = withTiming(0, { duration: 180 });
+        }
+        return;
+      }
       savedTranslateX.value = translateX.value;
       savedTranslateY.value = translateY.value;
     });
@@ -99,10 +130,11 @@ export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
   const animStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.value },
-      { translateY: translateY.value },
+      { translateY: translateY.value + dragY.value },
       { scale: scale.value },
     ],
   }));
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: photoViewerBackdropOpacity(dragY.value) }));
 
   function handleClose() {
     // Reset so the next open always starts at rest, never picking up a
@@ -113,12 +145,15 @@ export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
     translateY.set(0);
     savedTranslateX.value = 0;
     savedTranslateY.value = 0;
+    dragY.set(0);
+    scaleAtPanStart.set(1);
     onClose();
   }
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose} statusBarTranslucent>
-      <View style={styles.backdrop}>
+      <GestureHandlerRootView style={styles.root} accessibilityViewIsModal>
+        <Animated.View style={[styles.backdrop, backdropStyle]} pointerEvents="none" />
         <GestureDetector gesture={composed}>
           <Animated.View style={[styles.imageWrap, animStyle]}>
             {uri && <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} />}
@@ -133,14 +168,17 @@ export function ItemPhotoViewerModal({ visible, uri, onClose }: Props) {
           accessibilityLabel="Close">
           <IconSymbol name="xmark" size={18} color="#fff" />
         </Pressable>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  root: {
     flex: 1,
+  },
+  backdrop: {
+    ...StyleSheet.absoluteFill,
     backgroundColor: '#000',
   },
   // Fills the whole screen — contentFit="contain" is what actually keeps
@@ -153,10 +191,11 @@ const styles = StyleSheet.create({
   closeBtn: {
     position: 'absolute',
     right: 14,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    // Stronger than before (0.16) so it reads against a dark photo.
+    backgroundColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
   },

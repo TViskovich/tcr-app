@@ -9,6 +9,7 @@ import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { type Recipient, RecipientList } from '@/components/share/recipient-list';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useAuth } from '@/lib/auth';
+import { tagSheetEmptyState, tagSheetSubtitle } from '@/lib/collector-tag-copy';
 import {
   addTags,
   isMissingTagTable,
@@ -24,6 +25,9 @@ type Props = {
   // The item or collection being tagged; its owner and name.
   target: TagTarget;
   ownerId: string | null | undefined;
+  // The owner's username, for the non-owner explanation ("Only @x can tag…").
+  ownerUsername?: string | null;
+  // The name the item/collection shows on its own screen.
   contentTitle: string;
   onClose: () => void;
 };
@@ -67,6 +71,7 @@ type LoadState = 'loading' | 'ready' | 'failed' | 'unavailable';
 function SheetBody({
   target: targetProp,
   ownerId,
+  ownerUsername,
   contentTitle,
   onClose,
   onBusyChange,
@@ -280,10 +285,23 @@ function SheetBody({
       </View>
     );
   } else if (tags.length === 0) {
+    // Everyone can open this sheet (the Tag button isn't owner-gated), so the
+    // empty state always says what can be done here, and by whom.
+    const empty = tagSheetEmptyState({ isOwner, kind: target.kind, ownerUsername });
     body = (
       <View style={styles.center}>
-        <Text style={styles.stateTitle}>No one is tagged yet</Text>
-        {isOwner ? <Text style={styles.stateBody}>Tag collectors to show this {kindLabel} on their profile.</Text> : null}
+        <Text style={styles.stateTitle}>{empty.title}</Text>
+        <Text style={styles.stateBody}>{empty.body}</Text>
+        {empty.showTagButton && remaining > 0 ? (
+          <Pressable
+            onPress={() => goTo('pick')}
+            disabled={working}
+            style={styles.tagButton}
+            accessibilityRole="button"
+            accessibilityLabel="Tag collectors">
+            <Text style={styles.tagButtonText}>Tag Collectors</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   } else {
@@ -338,7 +356,7 @@ function SheetBody({
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle}>Tagged</Text>
           <Text style={styles.headerSubtitle} numberOfLines={1}>
-            {contentTitle}
+            {tagSheetSubtitle(contentTitle, target.kind)}
           </Text>
         </View>
         <View style={[styles.headerSide, styles.headerRight]}>
@@ -441,6 +459,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: PV2.textSecondary,
     textAlign: 'center',
+  },
+  tagButton: {
+    marginTop: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 18,
+    backgroundColor: CHAT.accent,
+  },
+  tagButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#fff',
   },
   retryButton: {
     marginTop: 8,

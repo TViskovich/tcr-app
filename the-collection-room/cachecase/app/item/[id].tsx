@@ -2702,7 +2702,8 @@ export default function ItemDetailScreen() {
           onClose={() => setTagSheetVisible(false)}
           target={{ kind: 'item', id }}
           ownerId={item.user_id}
-          contentTitle={item.title || 'Item'}
+          ownerUsername={ownerProfile?.username ?? null}
+          contentTitle={identity.title}
         />
       ) : null}
 
