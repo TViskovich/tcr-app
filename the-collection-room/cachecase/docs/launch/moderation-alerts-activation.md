@@ -18,6 +18,14 @@ Approved configuration:
 > **Part 0 applied** 2026-12-04 05:16 UTC from `ec52fc5`, with `supabase db push --linked` (CLI 2.118.0, exit 0). The dry run immediately before listed exactly the three files. Checks: 144 migrations, latest `20261206120000`; the 3 escalation columns; 0 policy requirement rows and 0 acceptances; 0 escalated reports; 0 group objects; jobs and both switches unchanged; invite functions and `submit_report` unchanged; `redeem-waitlist-invite` still v11. All ten affected function definitions are identical to the tested 144-migration stack.
 >
 > **Part A approved** (moderation email alerts only: `info@cachecase.com` from `no-reply@cachecase.com` through a Resend sending-only key; 5-minute monitor; 15-minute urgent threshold; job 4 activated): both owners, as reported in writing in the deployment session, 2026-12-04. Part B (automatic quarantine) and legal consent enforcement are **not** approved.
+>
+> **Part A applied** 2026-12-04 05:29 UTC from `d3371cd`:
+> - The Resend key was checked as valid and sending-only (Resend answered `restricted_api_key` on the domain list) before it was set; the clipboard was cleared.
+> - The five function secrets were set and the Vault `moderation_monitor_secret` was generated in the database; no value was printed.
+> - Step 2 passed: 401 without the secret; `{"status":"ok","delivery":"disabled","notices":0}` with it; `email_channel = configured`, `webhook_channel = not_configured`.
+> - Threshold 15 min, delivery on and job 4 active (config changes 1–2, by `postgres`).
+> - Scheduled runs at 05:30, 05:35 and 05:40 all `succeeded`, and `last_check_at` advanced each time. There were 0 open issues, no delivery error and no summary due, so no email dispatch was needed yet (0 dispatches).
+> - Job 3, the quarantine switch and the policy requirements (0 rows) are unchanged.
 
 ## Preflight (read-only, 2026-12-03)
 
