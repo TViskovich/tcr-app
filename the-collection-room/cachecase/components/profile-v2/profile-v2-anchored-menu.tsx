@@ -24,7 +24,8 @@ import {
 } from 'react-native';
 import { type EdgeInsets, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
+import { placeAnchoredMenu } from '@/lib/anchored-menu-placement';
+import { floatingBarTop } from '@/lib/bottom-overlay-layout';
 
 import { PV2 } from './profile-v2-theme';
 
@@ -116,9 +117,8 @@ const SCREEN_MARGIN = 16;
 const KEYBOARD_HIDE_TIMEOUT_MS = 500;
 // Menu chrome around a scrollable list: paddingVertical 4 + 1px borders.
 const MENU_CHROME = 10;
-// A scrollable list never shrinks below ~5 rows to squeeze into a sliver of
-// space under a low trigger; it opens taller and the page scrolls instead.
-const MIN_SCROLLABLE_HEIGHT = 220;
+// Breathing room between a hosted menu and the header above the page.
+const HOSTED_TOP_MARGIN = 8;
 
 // The tallest a scrollable menu's list gets: just over half the safe-area
 // window, so the menu reads as a dropdown rather than a full-screen sheet
@@ -128,10 +128,19 @@ function scrollableMaxHeight(windowHeight: number, insets: EdgeInsets) {
 }
 
 // A long menu's options, scrolling independently of the page behind them.
-function MenuScrollList({ maxHeight, children }: { maxHeight: number; children: ReactNode }) {
+function MenuScrollList({
+  maxHeight,
+  onContentHeight,
+  children,
+}: {
+  maxHeight: number;
+  onContentHeight?: (height: number) => void;
+  children: ReactNode;
+}) {
   return (
     <ScrollView
-      style={{ maxHeight, flexGrow: 0 }}
+      style={{ maxHeight: Number.isFinite(maxHeight) ? maxHeight : undefined, flexGrow: 0 }}
+      onContentSizeChange={onContentHeight ? (_w, h) => onContentHeight(h) : undefined}
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator
@@ -225,7 +234,9 @@ function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollab
 // before, but is part of the page: dragging scrolls the page and the menu
 // moves with it, staying attached to its field. A tap (not a drag) outside
 // every open menu closes them, same as the Modal's outside tap. A menu that
-// would run past the end of the content opens above its field instead.
+// doesn't fit between its field and the floating tab bar opens above its
+// field instead, or — when it fits neither side — scrolls its options
+// within the roomier side (lib/anchored-menu-placement.ts).
 // Without a layer on screen, menus fall back to the Modal.
 //
 // Menus reach the layer through a small external store rather than host
@@ -242,6 +253,9 @@ type HostSnapshot = { entries: [string, HostedEntry][]; layers: number };
 function createMenuStore() {
   const entries = new Map<string, HostedEntry>();
   const boxes = new Map<string, View>();
+  // The host's own view: its top edge is the top of the visible page area
+  // (just under the screen's header).
+  let hostView: View | null = null;
   const listeners = new Set<() => void>();
   let snapshot: HostSnapshot = { entries: [], layers: 0 };
   function emit(next: Partial<HostSnapshot>) {
@@ -279,6 +293,13 @@ function createMenuStore() {
         boxes.delete(id);
       }
       emit({ entries: [...entries] });
+    },
+    setHostView(view: View | null) {
+      hostView = view;
+    },
+    measureHostTop(callback: (y: number) => void) {
+      if (hostView) hostView.measureInWindow((_x, y) => callback(y));
+      else callback(0);
     },
     setBox(id: string, box: View | null) {
       if (box) boxes.set(id, box);
@@ -328,6 +349,7 @@ export function AnchoredMenuHost({ children, style }: { children: ReactNode; sty
   return (
     <AnchoredMenuHostContext.Provider value={store}>
       <View
+        ref={(view) => store.setHostView(view)}
         style={[styles.host, style]}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -426,32 +448,47 @@ function HostedMenuBox({
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [layerOrigin, setLayerOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [hostTop, setHostTop] = useState<number | null>(null);
+  // The options' full height (unconstrained) and the menu box's drawn height.
+  const [contentHeight, setContentHeight] = useState(0);
   const [menuHeight, setMenuHeight] = useState(0);
   const measuredFor = useRef<AnchorRect | null>(null);
 
-  // Re-measure the layer whenever the menu (re)opens at a new anchor.
+  // Re-measure the layer and the visible page top whenever the menu
+  // (re)opens at a new anchor.
   useEffect(() => {
     if (measuredFor.current === anchor) return;
     measuredFor.current = anchor;
     layerRef.current?.measureInWindow((x, y) => setLayerOrigin({ x, y }));
-  }, [anchor, layerRef]);
+    store.measureHostTop(setHostTop);
+  }, [anchor, layerRef, store]);
 
-  const ready = !!layerOrigin && menuHeight > 0;
-  const below = layerOrigin ? anchor.y + anchor.height + 6 - layerOrigin.y : 0;
-  const aboveTop = layerOrigin ? anchor.y - 6 - menuHeight - layerOrigin.y : 0;
-  // Opens above only when it would run past the end of the content and
-  // fits above.
-  const openAbove = ready && layerHeight > 0 && below + menuHeight > layerHeight && aboveTop >= 0;
-  const left = layerOrigin ? anchor.x - layerOrigin.x : 0;
-  // A scrollable list is also fitted to the visible space under its field
-  // (above the home indicator and the floating tab bar), so the whole menu
-  // shows without scrolling the page; the options scroll inside it.
-  const spaceBelow =
-    windowHeight - insets.bottom - TAB_BAR_HEIGHT - SCREEN_MARGIN - (anchor.y + anchor.height + 6) - MENU_CHROME;
-  const listMaxHeight = Math.min(
-    scrollableMaxHeight(windowHeight, insets),
-    Math.max(MIN_SCROLLABLE_HEIGHT, spaceBelow),
-  );
+  const ready = !!layerOrigin && hostTop !== null && contentHeight > 0 && menuHeight > 0;
+
+  // The visible band the menu may use (window coordinates): under the header,
+  // above the floating tab bar, and within the scroll content it's drawn in.
+  // The menu opens below its field when it fits there, else above when it
+  // fits there, else on the roomier side with its options scrolling inside
+  // (see lib/anchored-menu-placement.ts). Placement depends only on the
+  // options' natural height, never on the box's capped height, so it can't
+  // oscillate. Menus open only once the keyboard has hidden (openMenu).
+  const origin = layerOrigin ?? { x: 0, y: 0 };
+  const contentBottom = layerHeight > 0 ? origin.y + layerHeight : Number.POSITIVE_INFINITY;
+  const placement = placeAnchoredMenu({
+    anchorTop: anchor.y,
+    anchorBottom: anchor.y + anchor.height,
+    visibleTop: Math.max((hostTop ?? 0) + HOSTED_TOP_MARGIN, origin.y),
+    visibleBottom: Math.min(windowHeight - floatingBarTop(insets.bottom) - SCREEN_MARGIN, contentBottom),
+    contentHeight,
+    chrome: MENU_CHROME,
+    // Long (scrollable) lists keep their just-over-half-screen cap; short
+    // menus are only capped when the space around their field requires it.
+    maxListHeight: entry.scrollable ? scrollableMaxHeight(windowHeight, insets) : Number.POSITIVE_INFINITY,
+  });
+  const openAbove = ready && placement.side === 'above';
+  const below = anchor.y + anchor.height + 6 - origin.y;
+  const aboveTop = Math.max(0, anchor.y - 6 - menuHeight - origin.y);
+  const left = anchor.x - origin.x;
 
   return (
     <View
@@ -467,7 +504,13 @@ function HostedMenuBox({
         // Hidden until placed, so it never flashes in the wrong spot.
         !ready && styles.menuMeasuring,
       ]}>
-      {entry.scrollable ? <MenuScrollList maxHeight={listMaxHeight}>{entry.children}</MenuScrollList> : entry.children}
+      {/* Every hosted menu's options sit in a list that only scrolls when
+          it has been capped; uncapped, it draws exactly like plain rows. */}
+      <MenuScrollList
+        maxHeight={placement.listMaxHeight}
+        onContentHeight={(height) => setContentHeight((prev) => (prev === height ? prev : height))}>
+        {entry.children}
+      </MenuScrollList>
     </View>
   );
 }
