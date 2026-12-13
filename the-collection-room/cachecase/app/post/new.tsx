@@ -25,6 +25,17 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import { useAuth } from '@/lib/auth';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
+import {
+  classifyCopyFailure,
+  classifyUploadError,
+  mostRelevantFailure,
+  PostImageError,
+  PostUploadError,
+  type PostUploadFailureKind,
+  preparationFailureAlert,
+  uploadFailureAlert,
+} from '@/lib/post-image-plan';
+import { preparePostImage } from '@/lib/post-images';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 import {
   cleanupShareSnapshots,
@@ -45,8 +56,20 @@ const MAX_ATTACHMENTS = 4;
 // resolving both into permanent share-snapshots URLs only happens once
 // Post is actually tapped (handlePost below) — same "stage now, persist
 // on submit" convention as every other image field in this app.
+// A library photo also keeps what the picker reported about it (type, size,
+// dimensions) — lib/post-images.ts uses these to decide whether the photo
+// can be uploaded as picked or must first be re-encoded to fit the
+// server's limits.
 type PendingAttachment =
-  | { key: string; source: 'library'; localUri: string }
+  | {
+      key: string;
+      source: 'library';
+      localUri: string;
+      mimeType: string | null;
+      fileSize: number | null;
+      width: number | null;
+      height: number | null;
+    }
   | { key: string; source: 'item'; itemId: string; previewUri: string };
 
 export default function NewPostScreen() {
@@ -74,6 +97,9 @@ export default function NewPostScreen() {
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [showAddPhotoMenu, setShowAddPhotoMenu] = useState(false);
   const [showItemsPicker, setShowItemsPicker] = useState(false);
+  // Library photos already prepared for upload (attachment key → local file
+  // to upload), so retrying after an upload failure doesn't re-encode them.
+  const preparedUris = useRef(new Map<string, string>());
 
   // Re-opens the keyboard after a successful photo/item selection returns to
   // the composer. One-shot: focusInput is only ever called from those
@@ -93,6 +119,7 @@ export default function NewPostScreen() {
   const remainingSlots = MAX_ATTACHMENTS - attachments.length;
 
   function removeAttachment(key: string) {
+    preparedUris.current.delete(key);
     setAttachments((prev) => prev.filter((a) => a.key !== key));
   }
 
@@ -141,6 +168,10 @@ export default function NewPostScreen() {
           key: `lib-${Date.now()}-${i}-${Math.random().toString(36).slice(2)}`,
           source: 'library',
           localUri: asset.uri,
+          mimeType: asset.mimeType ?? null,
+          fileSize: asset.fileSize ?? null,
+          width: asset.width || null,
+          height: asset.height || null,
         }),
       ),
     ]);
@@ -192,6 +223,39 @@ export default function NewPostScreen() {
     setPosting(true);
     const userId = session.user.id;
 
+    // Prepare every library photo on the device FIRST (lib/post-images.ts):
+    // a photo within the server's limits is used exactly as picked; one over
+    // them is re-encoded to fit. Nothing is uploaded until every photo is
+    // ready, so a photo that can't be used never leaves earlier ones
+    // half-uploaded, and the problem is reported as what it is — never as
+    // a connection error. One at a time: decoding several very large photos
+    // at once could exhaust memory.
+    for (const [index, a] of attachments.entries()) {
+      if (a.source !== 'library' || preparedUris.current.has(a.key)) continue;
+      try {
+        const prepared = await preparePostImage({
+          uri: a.localUri,
+          mimeType: a.mimeType,
+          fileSize: a.fileSize,
+          width: a.width,
+          height: a.height,
+        });
+        preparedUris.current.set(a.key, prepared.uri);
+      } catch (e) {
+        console.error('[post/new] photo preparation failed:', e);
+        const alert = preparationFailureAlert(
+          e instanceof PostImageError ? e.code : 'unreadable',
+          index + 1,
+          attachments.length,
+        );
+        Alert.alert(alert.title, alert.message);
+        setPosting(false);
+        // Text and attachments stay as they are; the user can remove or
+        // replace the named photo and post again.
+        return;
+      }
+    }
+
     // Copy-before-write (Phase 3E convention, extended from the single-
     // photo path to N mixed-source attachments): every attachment is
     // resolved to an already-durable share-snapshots URL FIRST, via the
@@ -218,13 +282,23 @@ export default function NewPostScreen() {
     const settled = await Promise.allSettled(
       attachments.map(async (a): Promise<TextPostAttachment> => {
         if (a.source === 'library') {
-          const stagedUrl = await uploadItemImage(a.localUri, userId);
+          let stagedUrl: string;
+          try {
+            stagedUrl = await uploadItemImage(preparedUris.current.get(a.key) ?? a.localUri, userId);
+          } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            throw new PostUploadError(classifyUploadError(message), `upload_failed: ${message}`);
+          }
           const copyResult = await copyPostPhotoToShareSnapshots(stagedUrl);
-          if (copyResult.status !== 'ok') throw new Error('copy_failed');
+          if (copyResult.status !== 'ok') {
+            throw new PostUploadError(classifyCopyFailure(copyResult.reason), `copy_failed: ${copyResult.reason}`);
+          }
           return { imageUrl: copyResult.publicUrl, sourceType: 'library', itemId: null };
         }
         const copyResult = await copyShareSnapshotImage(a.itemId, 'post', a.itemId);
-        if (copyResult.status !== 'ok') throw new Error('copy_failed');
+        if (copyResult.status !== 'ok') {
+          throw new PostUploadError(classifyCopyFailure(copyResult.reason), `copy_failed: ${copyResult.reason}`);
+        }
         return { imageUrl: copyResult.publicUrl, sourceType: 'item', itemId: a.itemId };
       }),
     );
@@ -239,14 +313,20 @@ export default function NewPostScreen() {
       .filter((r): r is PromiseFulfilledResult<TextPostAttachment> => r.status === 'fulfilled')
       .map((r) => r.value.imageUrl);
 
-    const firstFailure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (firstFailure) {
-      console.error('[post/new] attachment copy failed:', firstFailure.reason);
+    const failures = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failures.length > 0) {
+      console.error('[post/new] attachment upload failed:', failures.map((f) => f.reason));
+      // Report what actually went wrong: a photo the server refused, a
+      // server-side failure, or connectivity (lib/post-image-plan.ts).
+      const kinds = failures.map((f): PostUploadFailureKind =>
+        f.reason instanceof PostUploadError ? f.reason.kind : 'failed',
+      );
+      const alert = uploadFailureAlert(mostRelevantFailure(kinds));
       // Fire-and-forget — never awaited before showing the alert below, so
       // a slow or failed cleanup can never delay or replace the real error
       // the user needs to see (cleanupShareSnapshots also never throws).
       cleanupShareSnapshots(createdUrls);
-      Alert.alert('Post failed', 'Something went wrong preparing your photos. Check your connection and try again.');
+      Alert.alert(alert.title, alert.message);
       setPosting(false);
       // Stay on screen — text/attachments preserved so the user can retry,
       // same convention as app/share-card/new.tsx's own handlePost.

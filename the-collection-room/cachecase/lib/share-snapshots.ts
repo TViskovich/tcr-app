@@ -3,9 +3,21 @@ import { supabase } from './supabase';
 
 export type SnapshotType = 'post' | 'card_share' | 'rate_my_grails';
 
+// `reason` on failure: the Edge Function's own diagnostic CopyFailureReason
+// (e.g. 'file_too_large', 'unsupported_type'), or the supabase-js error
+// name when the request itself failed (e.g. 'FunctionsFetchError' —
+// offline). Used by app/post/new.tsx to tell a refused photo apart from a
+// connectivity or server problem; existing callers can keep ignoring it.
 export type CopyShareSnapshotImageResult =
   | { status: 'ok'; publicUrl: string }
-  | { status: 'failed' };
+  | { status: 'failed'; reason?: string };
+
+function copyFailureReason(error: unknown, data: unknown): string | undefined {
+  const reason = (data as { reason?: unknown } | null)?.reason;
+  if (typeof reason === 'string') return reason;
+  if (error && typeof (error as { name?: unknown }).name === 'string') return (error as { name: string }).name;
+  return undefined;
+}
 
 // Single-item durable-snapshot copy (Phase 3E — item-images beta privacy
 // hardening, final pre-cutover blockers). MUST be called and confirmed
@@ -41,7 +53,7 @@ export async function copyShareSnapshotImage(
   });
   if (error || data?.status !== 'ok' || typeof data?.public_url !== 'string') {
     if (__DEV__) console.warn('[copyShareSnapshotImage] failed:', error ?? data);
-    return { status: 'failed' };
+    return { status: 'failed', reason: copyFailureReason(error, data) };
   }
   return { status: 'ok', publicUrl: data.public_url };
 }
@@ -62,7 +74,7 @@ export async function copyPostPhotoToShareSnapshots(sourceUrl: string): Promise<
   });
   if (error || data?.status !== 'ok' || typeof data?.public_url !== 'string') {
     if (__DEV__) console.warn('[copyPostPhotoToShareSnapshots] failed:', error ?? data);
-    return { status: 'failed' };
+    return { status: 'failed', reason: copyFailureReason(error, data) };
   }
   return { status: 'ok', publicUrl: data.public_url };
 }

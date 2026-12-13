@@ -9,12 +9,17 @@ const MIME: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   heic: 'image/heic',
+  heif: 'image/heif',
 };
 
 export async function uploadItemImage(uri: string, userId: string): Promise<string> {
   const ext = uri.split('.').pop()?.toLowerCase() ?? 'jpg';
   const contentType = MIME[ext] ?? 'image/jpeg';
-  const path = `${userId}/${Date.now()}.${ext}`;
+  // Random suffix: New Post uploads up to four photos at once, and the
+  // timestamp alone is taken before any await, so two same-extension photos
+  // would share one path — the second upload either fails ("already
+  // exists") or overwrites the first, and the post shows one photo twice.
+  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
 
   // expo-file-system v19 File class reads the local file:// URI correctly.
   // fetch(uri).blob() and the old readAsStringAsync are both broken in this version.
