@@ -31,6 +31,9 @@ type TaggedEntry =
 type Props = {
   // The profile being VIEWED, not necessarily the signed-in viewer.
   userId: string;
+  // Whether the viewer is looking at their own profile — only changes the
+  // empty-state description ("you've" vs "this collector has").
+  isOwnProfile?: boolean;
   onPressItem: (item: CollectionItem) => void;
   onPressFolder: (folder: Folder) => void;
   // The tagged items this tab is showing, whenever they (re)load — Profile's
@@ -46,7 +49,7 @@ type Props = {
 // isn't returned. Tiles open the original owner's Item / Collection Detail.
 // Reloaded whenever the profile regains focus, so a removed tag or content
 // that turned private drops out on return.
-export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsChange }: Props) {
+export function ProfileV2Tagged({ userId, isOwnProfile = false, onPressItem, onPressFolder, onCardsChange }: Props) {
   const { folders, cards, loading, failed, refresh } = useTaggedContent(userId);
   useFocusEffect(
     useCallback(() => {
@@ -88,7 +91,14 @@ export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsCha
             </TouchableOpacity>
           </>
         ) : (
-          <Text style={styles.emptyTitle}>Nothing tagged yet</Text>
+          <>
+            <Text style={styles.emptyTitle}>No tagged items yet</Text>
+            <Text style={styles.emptyBody}>
+              {isOwnProfile
+                ? 'Items and collections you’ve been tagged in will appear here.'
+                : 'Items and collections this collector has been tagged in will appear here.'}
+            </Text>
+          </>
         )}
       </View>
     );
@@ -217,6 +227,15 @@ const styles = StyleSheet.create({
   emptyTitle: {
     color: PV2.textSecondary,
     fontSize: 15,
+  },
+  // Same description treatment as the sibling tabs' empty states (13pt,
+  // centered, quieter than the title).
+  emptyBody: {
+    marginTop: 6,
+    color: PV2.textTertiary,
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
   },
   retry: {
     marginTop: 12,

@@ -3237,6 +3237,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 {section === 'tagged' && (
                   <ProfileV2Tagged
                     userId={userId}
+                    isOwnProfile={isOwnProfile}
                     onPressItem={handleGrailItemPress}
                     onPressFolder={handleGrailCollectionPress}
                     onCardsChange={isOwnProfile ? setTaggedCards : undefined}
