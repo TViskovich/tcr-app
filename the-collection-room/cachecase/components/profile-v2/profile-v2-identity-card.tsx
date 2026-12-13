@@ -47,6 +47,8 @@ const LOGO_BOX = { width: CACHECASE_LOGO_HEIGHT * (1627 / 684), height: CACHECAS
 // reached by pathological all-wide-letter 15-char handles on the narrowest
 // supported width (375pt); see the username <Text> below.
 const USERNAME_MIN_FONT_SCALE = 0.5;
+// Fallback only: 11pt title → 9pt floor, used when two lines aren't enough.
+const TITLE_MIN_FONT_SCALE = 9 / 11;
 
 // Permanent sequential member number (profiles.account_number, assigned by
 // the database), shown as CC + 6 zero-padded digits, e.g. 42 -> CC000042.
@@ -153,8 +155,22 @@ export function ProfileV2IdentityCard({
               minimumFontScale={USERNAME_MIN_FONT_SCALE}>
               @{username}
             </Text>
+            {/* Hero Names are up to 40 chars (the title falls back to the
+                display name, then the username). A title that fits stays on
+                one line exactly as before; a longer one wraps onto a second
+                line at the same 11pt — two lines fit the space above ITEMS
+                (~33pt free in the fixed-height card; two lines take ~27pt).
+                Only text that still doesn't fit in two lines shrinks, never
+                below 9pt (the card's ITEMS label size), e.g. a 40-char
+                Hero Name on a narrow (375–390pt) iPhone. */}
             {title ? (
-              <Text style={styles.title} numberOfLines={1}>{title}</Text>
+              <Text
+                style={styles.title}
+                numberOfLines={2}
+                adjustsFontSizeToFit
+                minimumFontScale={TITLE_MIN_FONT_SCALE}>
+                {title}
+              </Text>
             ) : null}
           </View>
           <View style={styles.itemsRow}>
