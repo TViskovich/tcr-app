@@ -6,6 +6,7 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import { PlaceholderNavIcon } from '@/components/navigation/placeholder-nav-icon';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { GLOBAL_TAB_HREF } from '@/lib/global-tab-navigation';
 import { useMessageBadgeCount } from '@/lib/message-badge-context';
@@ -30,7 +31,8 @@ const BAR_HEIGHT = TAB_BAR_HEIGHT;
 // file's comment for the full rationale (was 22, then 56; narrowing/
 // widening the pill is also what sets the spacing between the 3 flex:1
 // tab items, since there's no other spacing mechanism between them).
-const BAR_HORIZONTAL_INSET = 42;
+// 42 → 28 alongside the CacheBooth button (4 visible zones now).
+const BAR_HORIZONTAL_INSET = 28;
 // Kept identical to app/(tabs)/_layout.tsx's own BAR_BOTTOM_GAP (trimmed
 // from 8 to 4 there, Profile default-load-fold pass) so this copy doesn't
 // drift out of sync and the pill sits at the same height on every screen.
@@ -47,7 +49,7 @@ const FEATURED_TAB: GlobalTabName = 'profile';
 // Matches app/(tabs)/_layout.tsx's DRAG_VERTICAL_CANCEL_MARGIN.
 const DRAG_VERTICAL_CANCEL_MARGIN = 40;
 
-type GlobalTabName = 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
+type GlobalTabName = 'cachebooth' | 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
 
 // 'profile' here is the CENTER/CacheCase destination (the owner's own
 // collector profile, /(tabs)/profile) — not the right-hand Profile/
@@ -58,12 +60,16 @@ type GlobalTabName = 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
 // list for the same mapping inside the tabs group.
 const TABS: {
   name: GlobalTabName;
-  route: '/' | '/profile' | '/search' | '/messages' | '/dashboard';
-  icon: 'house' | 'square.grid.2x2' | 'magnifyingglass' | 'message' | 'person';
+  route: '/cachebooth' | '/' | '/profile' | '/search' | '/messages' | '/dashboard';
+  // null: drawn with a custom SVG icon instead of an IconSymbol (CacheBooth).
+  icon: 'house' | 'square.grid.2x2' | 'magnifyingglass' | 'message' | 'person' | null;
   // Accessibility-only now — no longer rendered as visible text under the
   // icon (the bar is icon-only), read via accessibilityLabel below instead.
   label: string;
 }[] = [
+  // Far left — CacheBooth (Community Expansion). Mirrors LEADING_TAB in
+  // app/(tabs)/_layout.tsx.
+  { name: 'cachebooth', route: '/cachebooth', icon: null, label: 'CacheBooth' },
   { name: 'index', route: '/', icon: 'house', label: 'Feed' },
   { name: 'search', route: '/search', icon: 'magnifyingglass', label: 'Discover' },
   { name: 'profile', route: '/profile', icon: 'square.grid.2x2', label: 'CacheCase' },
@@ -79,6 +85,7 @@ const TABS: {
 // button in the row — so this bar must still skip it too, to avoid a
 // duplicate.
 const TAB_COVERED_PATHS = new Set([
+  '/cachebooth',
   '/',
   '/collection',
   '/search',
@@ -252,6 +259,8 @@ export function GlobalFloatingTabBar() {
                           // this bar would need to light it up for — so
                           // active is always false here.
                           <CacheCaseGridIcon active={false} />
+                        ) : tab.icon === null ? (
+                          <PlaceholderNavIcon color={INACTIVE_COLOR} size={ICON_SIZE} />
                         ) : (
                           <IconSymbol size={ICON_SIZE} name={tab.icon} color={INACTIVE_COLOR} />
                         )}

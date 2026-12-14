@@ -17,10 +17,14 @@
 // the existing (tabs) route and switches it to the chosen tab — nothing is
 // remounted, and a repeated tap is a no-op.
 
-export type GlobalTabName = 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
+export type GlobalTabName = 'cachebooth' | 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
 
 // Destination of each global-bar tab. All live inside the single (tabs) route.
-export const GLOBAL_TAB_HREF: Record<GlobalTabName, '/' | '/(tabs)/profile' | '/search' | '/messages' | '/dashboard'> = {
+export const GLOBAL_TAB_HREF: Record<
+  GlobalTabName,
+  '/cachebooth' | '/' | '/(tabs)/profile' | '/search' | '/messages' | '/dashboard'
+> = {
+  cachebooth: '/cachebooth',
   index: '/',
   profile: '/(tabs)/profile',
   search: '/search',

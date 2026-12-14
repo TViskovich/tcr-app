@@ -6,7 +6,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import { CacheCaseGridIcon, IRIDESCENT_STROKE } from '@/components/navigation/cachecase-grid-icon';
+import { PlaceholderNavIcon } from '@/components/navigation/placeholder-nav-icon';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useUnreadCount } from '@/hooks/use-unread-count';
 import { useAuth } from '@/lib/auth';
@@ -27,6 +28,13 @@ import { TAB_BAR_HEIGHT, useTabVisibility } from '@/lib/tab-visibility-context';
 // reachable via direct links elsewhere in the app, it's just no longer one
 // of the three primary bottom-nav destinations.
 const HIDDEN_TABS = new Set(['search', 'messages', 'notifications', 'collection']);
+
+// CacheBooth (Community Expansion) is drawn as the far-left button. Its
+// Tabs.Screen is declared LAST (below) so Home stays the tabs group's first
+// route — the launch tab and the back-behavior target are unchanged — and
+// the bar moves it to the front only when rendering. Mirrors the TABS order
+// in components/navigation/global-floating-tab-bar.tsx.
+const LEADING_TAB = 'cachebooth';
 
 // Still used by the 'collection' Tabs.Screen's own tabBarIcon — that
 // screen is hidden from the bar (see HIDDEN_TABS above) and not part of
@@ -53,7 +61,11 @@ const BAR_HEIGHT = TAB_BAR_HEIGHT;
 // near-edge-to-edge width. Each of the 3 equal-width tap zones still
 // comes out to roughly 97-115pt wide, nowhere near the ~44pt minimum
 // touch-target floor, with no risk of the zones overlapping each other.
-const BAR_HORIZONTAL_INSET = 42;
+// 42 → 28 when CacheBooth became a 4th visible zone (see LEADING_TAB):
+// the wider pill keeps each of the 4 equal zones at
+// ~75pt (375pt screens) to ~92pt (440pt screens), so spacing stays close to
+// the 3-button layout and every zone stays far above the 44pt touch floor.
+const BAR_HORIZONTAL_INSET = 28;
 // Trimmed from 8 to 4 (Profile default-load-fold pass) — a few extra
 // points of safe room above insets.bottom (the home-indicator clearance,
 // untouched) that this pill didn't need, freed up so screens like Profile
@@ -82,6 +94,7 @@ const FEATURED_INACTIVE_COLOR = '#8A8DA0';
 // Tabs.Screen list below.
 const DEFAULT_ACCENT = '#A97BFF';
 const TAB_ACCENTS: Record<string, string> = {
+  cachebooth: IRIDESCENT_STROKE[0], // CacheBooth — the brand foil's cyan
   index: '#74F5C8', // Home — mint/green
   profile: '#A97BFF', // CacheCase (own profile) — purple
   search: '#4DA6FF', // Search — blue
@@ -281,9 +294,17 @@ function AnimatedTabBar({ state, descriptors, navigation }: any) {
   // below can never disagree with what's actually on screen or include a
   // hidden tab. Recomputed each render (cheap: 6 routes), same as the
   // gesture callbacks themselves.
-  const visibleTabOrder = state.routes
-    .filter((r: any) => !HIDDEN_TABS.has(r.name))
-    .map((r: any) => r.name as string);
+  // LEADING_TAB is moved to the front; the stable sort keeps every other
+  // visible tab in its declared order. Each entry keeps its real index in
+  // state.routes for focus matching.
+  const orderedRoutes: { route: any; index: number }[] = state.routes
+    .map((route: any, index: number) => ({ route, index }))
+    .filter(({ route }: { route: any }) => !HIDDEN_TABS.has(route.name))
+    .sort(
+      (a: { route: any }, b: { route: any }) =>
+        Number(b.route.name === LEADING_TAB) - Number(a.route.name === LEADING_TAB),
+    );
+  const visibleTabOrder: string[] = orderedRoutes.map(({ route }) => route.name as string);
 
   const dragGesture = Gesture.Pan()
     // Only activates once the finger has actually moved horizontally —
@@ -341,8 +362,7 @@ function AnimatedTabBar({ state, descriptors, navigation }: any) {
               onLayout={(e) => {
                 rowWidth.value = e.nativeEvent.layout.width;
               }}>
-              {state.routes.map((route: any, index: number) => {
-            if (HIDDEN_TABS.has(route.name)) return null;
+              {orderedRoutes.map(({ route, index }) => {
 
             const { options } = descriptors[route.key];
             const featured = route.name === FEATURED_TAB;
@@ -496,6 +516,17 @@ export default function TabLayout() {
             // as index's tabBarAccessibilityLabel above.
             tabBarAccessibilityLabel: 'Dashboard',
             tabBarIcon: ({ color }) => <IconSymbol size={ICON_SIZE} name="person" color={color} />,
+          }}
+        />
+        {/* FAR-LEFT bar button — CacheBooth (app/(tabs)/cachebooth.tsx,
+            Community Expansion UI foundation). Declared last on purpose: see
+            LEADING_TAB above for why it is drawn first. */}
+        <Tabs.Screen
+          name="cachebooth"
+          options={{
+            title: 'CacheBooth',
+            tabBarAccessibilityLabel: 'CacheBooth',
+            tabBarIcon: ({ color, size }) => <PlaceholderNavIcon color={color} size={size} />,
           }}
         />
       </Tabs>

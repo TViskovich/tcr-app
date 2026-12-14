@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { Href } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ChatAvatar } from '@/components/conversation/chat-avatar';
@@ -21,6 +22,9 @@ type Props = {
   pressHint?: string;
   // Optional trailing control (the 1:1 conversation's ⋯ menu).
   trailing?: ReactNode;
+  // Where Back lands with no history to pop (deep links). Defaults to
+  // Messages, the DM thread's own fallback.
+  backFallbackHref?: Href;
 };
 
 // Compact glass conversation header — replaces the native Stack header for
@@ -38,6 +42,7 @@ export function ConversationHeader({
   avatar,
   pressHint = 'Opens their profile',
   trailing,
+  backFallbackHref = '/(tabs)/messages',
 }: Props) {
   const identity = (
     <>
@@ -57,7 +62,7 @@ export function ConversationHeader({
       <View style={styles.card}>
         {/* Fallback for deep links / no history — same destination the
             native headerLeft used before this redesign. */}
-        <BackButton fallbackHref="/(tabs)/messages" size={22} />
+        <BackButton fallbackHref={backFallbackHref} size={22} />
         {onProfilePress ? (
           <Pressable
             style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}

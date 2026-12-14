@@ -43,7 +43,8 @@ test('the global bar returns to the existing tabs with dismissTo', () => {
 });
 
 test('every global-bar destination lives inside the (tabs) group', () => {
-  assert.deepEqual(Object.keys(GLOBAL_TAB_HREF).sort(), ['dashboard', 'index', 'messages', 'profile', 'search']);
+  assert.deepEqual(Object.keys(GLOBAL_TAB_HREF).sort(), ['cachebooth', 'dashboard', 'index', 'messages', 'profile', 'search']);
+  assert.equal(GLOBAL_TAB_HREF.cachebooth, '/cachebooth');
   assert.equal(GLOBAL_TAB_HREF.index, '/');
   assert.equal(GLOBAL_TAB_HREF.profile, '/(tabs)/profile');
 });

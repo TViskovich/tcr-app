@@ -205,6 +205,10 @@ function RootLayoutNav() {
                 statically (not via an inline Stack.Screen) so the native
                 header never paints for a frame before being hidden. */}
             <Stack.Screen name="conversation/[id]" options={{ headerShown: false }} />
+            {/* CacheBooth Chat Rooms hub and chat room: both render their
+                own headers (same reason). */}
+            <Stack.Screen name="cachebooth-room/index" options={{ headerShown: false }} />
+            <Stack.Screen name="cachebooth-room/[roomId]" options={{ headerShown: false }} />
             <Stack.Screen name="account/delete" options={{ headerShown: false }} />
             <Stack.Screen name="account/export" options={{ headerShown: false }} />
             <Stack.Screen name="account/password" options={{ headerShown: false }} />
