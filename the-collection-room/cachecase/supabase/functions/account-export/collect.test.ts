@@ -136,6 +136,21 @@ function fakeClient(opts: { lifecycle?: Lifecycle; visibility?: 'ok' | 'error'; 
     conversations: [{ id: 'c1', created_at: '2026-01-08T00:00:00Z', last_message_at: '2026-01-09T00:00:00Z' }],
     conversation_participants: [{ conversation_id: 'c1', user_id: U }, { conversation_id: 'c1', user_id: O }],
     messages: [{ id: 'm1', conversation_id: 'c1', sender_id: U, body: 'hi', created_at: '2026-01-08T00:00:00Z' }],
+    chat_rooms: [{ id: 'room-1', slug: 'cachecase', name: 'CacheCase' }, { id: 'room-2', slug: 'other-room', name: 'Other room' }],
+    chat_room_messages: [
+      { id: 'crm-1', room_id: 'room-1', sender_id: U, body: 'my room message', created_at: '2026-01-13T00:00:00Z', deleted_at: null },
+      { id: 'crm-2', room_id: 'room-1', sender_id: U, body: null, created_at: '2026-01-13T00:01:00Z', deleted_at: '2026-01-13T00:02:00Z' },
+      { id: 'crm-other', room_id: 'room-1', sender_id: O, body: 'OTHER_ROOM_MESSAGE', created_at: '2026-01-13T00:03:00Z', deleted_at: null },
+    ],
+    chat_room_members: [{ room_id: 'room-1', user_id: U, role: 'member', joined_at: '2026-01-13T00:00:00Z' },
+                        { room_id: 'room-1', user_id: O, role: 'owner', joined_at: '2026-01-12T00:00:00Z' }],
+    chat_room_pins: [{ room_id: 'room-1', user_id: U, pinned_at: '2026-01-13T00:05:00Z' }],
+    chat_room_sanctions: [
+      { room_id: 'room-2', user_id: U, kind: 'mute', reason: 'SECRET_REASON', created_by: 'ADMIN_ID', created_at: '2026-01-14T00:00:00Z',
+        expires_at: '2026-01-15T00:00:00Z', lifted_at: null },
+      { room_id: 'room-1', user_id: O, kind: 'ban', reason: 'OTHER_BAN', created_by: 'ADMIN_ID', created_at: '2026-01-14T00:00:00Z',
+        expires_at: null, lifted_at: null },
+    ],
     policy_acceptances: [
       { id: 'pa-1', user_id: U, terms_version: '2027-01-01', privacy_version: '2027-01-01', guidelines_version: '2027-01-01',
         age_confirmed_minimum: 18, context: 'signup', accepted_at: '2026-01-10T00:00:00Z' },
@@ -317,4 +332,29 @@ Deno.test('the README documents the policy agreements file', () => {
   const readme = README('2026-01-01T00:00:00Z');
   assertEquals(readme.includes('account/policy_acceptances.json'), true);
   assertEquals(/No date of\s+birth is collected/.test(readme), true);
+});
+
+// ── CacheBooth chat rooms ───────────────────────────────────────────────
+Deno.test('chat rooms: own messages, memberships, pins and restrictions only', async () => {
+  const { r, t } = await run({});
+  const c = JSON.parse(t['chat_rooms/chat_rooms.json']);
+  assertEquals(c.messages, [
+    { id: 'crm-1', room_id: 'room-1', room_name: 'CacheCase', room_slug: 'cachecase', body: 'my room message',
+      sent_at: '2026-01-13T00:00:00Z', deleted_at: null },
+    { id: 'crm-2', room_id: 'room-1', room_name: 'CacheCase', room_slug: 'cachecase', body: null,
+      sent_at: '2026-01-13T00:01:00Z', deleted_at: '2026-01-13T00:02:00Z' },
+  ]);
+  assertEquals(c.memberships, [{ room_id: 'room-1', room_name: 'CacheCase', room_slug: 'cachecase', role: 'member', joined_at: '2026-01-13T00:00:00Z' }]);
+  assertEquals(c.pinned_rooms, [{ room_id: 'room-1', room_name: 'CacheCase', room_slug: 'cachecase', pinned_at: '2026-01-13T00:05:00Z' }]);
+  assertEquals(c.restrictions, [{ room_id: 'room-2', room_name: 'Other room', room_slug: 'other-room', kind: 'mute',
+    since: '2026-01-14T00:00:00Z', expires_at: '2026-01-15T00:00:00Z', lifted_at: null }]);
+  const text = t['chat_rooms/chat_rooms.json'];
+  for (const leak of ['OTHER_ROOM_MESSAGE', 'crm-other', 'SECRET_REASON', 'OTHER_BAN', 'ADMIN_ID', O]) {
+    assertEquals(text.includes(leak), false, `must not contain ${leak}`);
+  }
+  assertEquals([r.counts.chat_room_messages, r.counts.chat_room_memberships, r.counts.chat_room_pins, r.counts.chat_room_restrictions], [2, 1, 1, 1]);
+});
+
+Deno.test('the README documents the chat rooms file', () => {
+  assertEquals(README('2026-01-01T00:00:00Z').includes('chat_rooms/chat_rooms.json'), true);
 });

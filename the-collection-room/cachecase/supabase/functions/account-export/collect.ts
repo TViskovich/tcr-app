@@ -349,6 +349,39 @@ export async function collectPolicyAcceptances(client: SupabaseClient, userId: s
   }));
 }
 
+// CacheBooth chat rooms (chat_rooms/chat_rooms.json): the collector's own
+// messages, memberships, pinned rooms and room restrictions, read with the
+// service role for this account only. Messages the collector deleted are
+// listed with their dates and no text (the text is gone). Restrictions
+// carry kind and dates only: never the reason, notes or the admin. Rooms
+// are named by their public name and slug. Other collectors' messages are
+// never read.
+export async function collectChatRooms(client: SupabaseClient, userId: string) {
+  const messages = await fetchAll((f, t) => client.from('chat_room_messages')
+    .select('id, room_id, body, created_at, deleted_at').eq('sender_id', userId).order('created_at').order('id').range(f, t));
+  const memberships = await fetchAll((f, t) => client.from('chat_room_members')
+    .select('room_id, role, joined_at').eq('user_id', userId).order('joined_at').range(f, t));
+  const pins = await fetchAll((f, t) => client.from('chat_room_pins')
+    .select('room_id, pinned_at').eq('user_id', userId).order('pinned_at').range(f, t));
+  const sanctions = await fetchAll((f, t) => client.from('chat_room_sanctions')
+    .select('room_id, kind, created_at, expires_at, lifted_at').eq('user_id', userId).order('created_at').range(f, t));
+  const roomIds = [...new Set([...messages, ...memberships, ...pins, ...sanctions].map((r) => r.room_id as string))].sort();
+  const rooms = new Map<string, Row>();
+  for (const r of await fetchByIds(client, 'chat_rooms', 'id', roomIds, 'id, slug, name')) rooms.set(r.id as string, r);
+  const room = (id: unknown) => ({ room_id: id ?? null, room_name: rooms.get(id as string)?.name ?? null, room_slug: rooms.get(id as string)?.slug ?? null });
+  return {
+    messages: messages.map((m) => ({
+      id: m.id, ...room(m.room_id), body: m.deleted_at ? null : (m.body ?? null), sent_at: m.created_at ?? null,
+      deleted_at: m.deleted_at ?? null,
+    })),
+    memberships: memberships.map((m) => ({ ...room(m.room_id), role: m.role ?? null, joined_at: m.joined_at ?? null })),
+    pinned_rooms: pins.map((p) => ({ ...room(p.room_id), pinned_at: p.pinned_at ?? null })),
+    restrictions: sanctions.map((x) => ({
+      ...room(x.room_id), kind: x.kind ?? null, since: x.created_at ?? null, expires_at: x.expires_at ?? null, lifted_at: x.lifted_at ?? null,
+    })),
+  };
+}
+
 // Sign-in facts about the account, from Supabase Auth. Only what describes
 // the collector's own account: never password hashes, identities, provider
 // or session tokens, recovery/confirmation tokens or MFA secrets.
@@ -762,6 +795,7 @@ export async function collectData(
   const tagging = await collectTags(client, userId);
   const waitlist = await collectWaitlist(client, userId);
   const policyAcceptances = await collectPolicyAcceptances(client, userId);
+  const chatRooms = await collectChatRooms(client, userId);
 
   const profileJson = {
     account: {
@@ -798,6 +832,7 @@ export async function collectData(
     { name: 'activity/saved.json', bytes: json(activity.saved) },
     { name: 'activity/ratings.json', bytes: json(activity.ratings) },
     { name: 'activity/tags.json', bytes: json(tagging.tags) },
+    { name: 'chat_rooms/chat_rooms.json', bytes: json(chatRooms) },
   ];
   return {
     files,
@@ -820,6 +855,10 @@ export async function collectData(
       ...tagging.counts,
       waitlist_records: waitlist.length,
       policy_acceptances: policyAcceptances.length,
+      chat_room_messages: chatRooms.messages.length,
+      chat_room_memberships: chatRooms.memberships.length,
+      chat_room_pins: chatRooms.pinned_rooms.length,
+      chat_room_restrictions: chatRooms.restrictions.length,
     },
     withheld: {
       tags_received_not_visible_omitted: tagging.receivedNotVisible,
@@ -839,7 +878,7 @@ export async function collectData(
 //   internal         derived or operational records, not personal content
 export const NOT_INCLUDED: { category: string; reason: string; description: string }[] = [
   { category: 'other_collectors_messages', reason: 'other_collector',
-    description: 'Messages other collectors sent you, anything attached to them, and their own read or hidden state in your conversations' },
+    description: 'Messages other collectors sent you, anything attached to them, their own read or hidden state in your conversations, and messages other collectors posted in chat rooms' },
   { category: 'other_collectors_content', reason: 'other_collector',
     description: 'Other collectors’ posts (including posts you reposted or quoted), comments, items, collections, private content, and their likes, saves, ratings and comments on your content. Your own activity on their content is included and refers to it by ID only' },
   { category: 'registry_and_transfers', reason: 'unreleased',
@@ -892,6 +931,10 @@ activity/saved.json          Items, collections and Grails showcases you saved
 activity/ratings.json        Your Rate My Grails scores
 activity/tags.json           Collectors you tagged in your items and collections ("tags_created") and items and
                              collections other collectors tagged you in ("tags_received")
+chat_rooms/chat_rooms.json   CacheBooth chat rooms: messages you sent (with the room's name; a message you
+                             deleted is listed with its dates and no text), rooms you joined and your role, rooms
+                             you pinned, and any mutes or bans on you (kind and dates). Other collectors' messages
+                             are not included
 media/                       Your files stored under your account: profile photos, item photos, collection
                              covers, post photos and share snapshots, and photos you sent in direct messages
 manifest.json                What this archive contains, what it leaves out, and how it is split into parts
