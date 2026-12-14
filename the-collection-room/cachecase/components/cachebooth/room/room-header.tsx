@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import type { ImageSourcePropType } from 'react-native';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ConversationHeader } from '@/components/conversation/conversation-header';
 import { CHAT } from '@/components/conversation/conversation-theme';
@@ -14,13 +14,14 @@ type Props = {
   subtitle: string;
   logo?: ImageSourcePropType;
   topInset: number;
+  // The ⋯ menu (Refresh now; room settings later). Without it the ⋯ is a
+  // visual placeholder, not a button, so it can't look like a broken action.
+  onOptions?: () => void;
 };
 
 // Chat room header: the DM thread's glass header (back, logo, name,
-// subtitle) with Back returning to the Chat Rooms hub, plus a ⋯ reserved for room
-// settings. The ⋯ is a visual placeholder (not a button) until those exist,
-// so it can't look like a broken action.
-export function RoomHeader({ title, subtitle, logo, topInset }: Props) {
+// subtitle) with Back returning to the Chat Rooms hub, plus the ⋯ menu.
+export function RoomHeader({ title, subtitle, logo, topInset, onOptions }: Props) {
   return (
     <ConversationHeader
       title={title}
@@ -30,9 +31,20 @@ export function RoomHeader({ title, subtitle, logo, topInset }: Props) {
       backFallbackHref="/cachebooth-room"
       avatar={logo ? <Image source={logo} style={styles.logo} contentFit="cover" accessibilityIgnoresInvertColors /> : undefined}
       trailing={
-        <View style={styles.options} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <IconSymbol name="ellipsis" size={20} color={PV2.textSecondary} />
-        </View>
+        onOptions ? (
+          <Pressable
+            onPress={onOptions}
+            hitSlop={6}
+            style={({ pressed }) => [styles.options, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Room options">
+            <IconSymbol name="ellipsis" size={20} color={PV2.textSecondary} />
+          </Pressable>
+        ) : (
+          <View style={styles.options} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <IconSymbol name="ellipsis" size={20} color={PV2.textSecondary} />
+          </View>
+        )
       }
     />
   );
@@ -55,5 +67,8 @@ const styles = StyleSheet.create({
     backgroundColor: CHAT.controlBg,
     borderWidth: 1,
     borderColor: CHAT.controlBorder,
+  },
+  pressed: {
+    opacity: 0.6,
   },
 });

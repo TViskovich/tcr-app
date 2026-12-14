@@ -1,29 +1,47 @@
-// CacheBooth Chat Rooms hub (Community Expansion) — FRONTEND ONLY.
+// CacheBooth Chat Rooms hub (Community Expansion).
 //
-// Lists the rooms in components/cachebooth/chat-rooms.ts under Pinned and
-// All Chat Rooms; each row opens /cachebooth-room/[roomId]. Pins are local
-// state on this screen (lib/cachebooth-room-pins.ts): not saved, and reset
-// when the hub closes. No memberships, unread or online counts.
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+// Lists the rooms the server says this collector may read (public.chat_rooms
+// via hooks/use-chat-rooms.ts; none while the launch gate is off) under
+// Pinned and All Chat Rooms; each row opens /cachebooth-room/[roomId]. Pins
+// are saved per account in public.chat_room_pins, so they follow the account
+// across restarts and devices. Refreshed whenever the hub comes into view.
+import { useCallback } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CHAT_ROOMS, chatRoomHref, type ChatRoom } from '@/components/cachebooth/chat-rooms';
+import { chatRoomHref, type ChatRoom } from '@/components/cachebooth/chat-rooms';
 import { RoomListItem } from '@/components/cachebooth/room/room-list-item';
 import { CHAT } from '@/components/conversation/conversation-theme';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { BackButton } from '@/components/ui/back-button';
+import { useChatRooms } from '@/hooks/use-chat-rooms';
+import { useAuth } from '@/lib/auth';
+import { pinnedRooms } from '@/lib/cachebooth-room-pins';
 import { useBottomContentPadding } from '@/lib/floating-tab-bar-layout';
-import { pinnedRooms, togglePinnedRoom, type PinnedRoomIds } from '@/lib/cachebooth-room-pins';
 
 export default function ChatRoomsHubScreen() {
+  const { session } = useAuth();
+  const userId = session?.user?.id;
+  // Keyed by account: another account starts from an empty hub.
+  return <ChatRoomsHub key={userId ?? 'signed-out'} userId={userId} />;
+}
+
+function ChatRoomsHub({ userId }: { userId: string | undefined }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   // The floating tab bar overlays the bottom of the screen.
   const bottomPadding = useBottomContentPadding();
-  const [pinned, setPinned] = useState<PinnedRoomIds>(() => new Set());
-  const pinnedList = pinnedRooms(CHAT_ROOMS, pinned);
+  const { state, pinned, pinError, reload, setPin } = useChatRooms(userId);
+
+  useFocusEffect(
+    useCallback(() => {
+      void reload();
+    }, [reload]),
+  );
+
+  const rooms = state.status === 'ready' ? state.rooms : [];
+  const pinnedList = pinnedRooms(rooms, pinned);
 
   const renderRoom = (room: ChatRoom) => (
     <RoomListItem
@@ -31,7 +49,7 @@ export default function ChatRoomsHubScreen() {
       room={room}
       pinned={pinned.has(room.id)}
       onPress={() => router.push(chatRoomHref(room.id))}
-      onTogglePin={() => setPinned((prev) => togglePinnedRoom(prev, room.id))}
+      onTogglePin={() => void setPin(room.id, !pinned.has(room.id))}
     />
   );
 
@@ -45,16 +63,53 @@ export default function ChatRoomsHubScreen() {
           </Text>
         </View>
       </View>
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}>
-        <Section title="Pinned">
-          {pinnedList.length > 0 ? (
-            pinnedList.map(renderRoom)
-          ) : (
-            <Text style={styles.empty}>Pin a room to keep it here.</Text>
-          )}
-        </Section>
-        <Section title="All Chat Rooms">{CHAT_ROOMS.map(renderRoom)}</Section>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}
+        refreshControl={
+          <RefreshControl refreshing={false} onRefresh={() => void reload()} tintColor={PV2.link} />
+        }>
+        {state.status === 'loading' ? (
+          <View style={styles.stateWrap}>
+            <ActivityIndicator color={PV2.textSecondary} accessibilityLabel="Loading chat rooms" />
+          </View>
+        ) : state.status === 'error' ? (
+          <StateMessage message={state.message} onRetry={() => void reload()} />
+        ) : rooms.length === 0 ? (
+          <StateMessage message="Chat rooms aren’t available right now. Check back soon." />
+        ) : (
+          <>
+            {pinError ? (
+              <Text style={styles.pinError} accessibilityLiveRegion="polite">
+                {pinError}
+              </Text>
+            ) : null}
+            <Section title="Pinned">
+              {pinnedList.length > 0 ? (
+                pinnedList.map(renderRoom)
+              ) : (
+                <Text style={styles.empty}>Pin a room to keep it here.</Text>
+              )}
+            </Section>
+            <Section title="All Chat Rooms">{rooms.map(renderRoom)}</Section>
+          </>
+        )}
       </ScrollView>
+    </View>
+  );
+}
+
+function StateMessage({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <View style={styles.stateWrap}>
+      <Text style={styles.stateText}>{message}</Text>
+      {onRetry ? (
+        <Pressable
+          onPress={onRetry}
+          style={({ pressed }) => [styles.retry, pressed && styles.retryPressed]}
+          accessibilityRole="button">
+          <Text style={styles.retryText}>Try Again</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -121,5 +176,38 @@ const styles = StyleSheet.create({
     marginLeft: 4,
     color: PV2.textTertiary,
     fontSize: 14,
+  },
+  pinError: {
+    marginLeft: 4,
+    color: PV2.textSecondary,
+    fontSize: 13,
+  },
+  stateWrap: {
+    alignItems: 'center',
+    gap: 14,
+    paddingTop: 48,
+    paddingHorizontal: 24,
+  },
+  stateText: {
+    color: PV2.textSecondary,
+    fontSize: 16,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+  retry: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: CHAT.controlBg,
+    borderWidth: 1,
+    borderColor: CHAT.controlBorder,
+  },
+  retryPressed: {
+    opacity: 0.6,
+  },
+  retryText: {
+    color: PV2.actionPrimary,
+    fontSize: 15,
+    fontWeight: '600',
   },
 });

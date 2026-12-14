@@ -26,7 +26,7 @@ export function RoomListItem({ room, pinned, onPress, onTogglePin }: Props) {
         style={({ pressed }) => [styles.main, pressed && styles.pressed]}
         onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={`${room.name}, ${room.description}`}
+        accessibilityLabel={`${room.name}, ${room.subtitle}`}
         accessibilityHint="Opens the chat room">
         <Image source={room.logo} style={styles.logo} contentFit="cover" accessibilityIgnoresInvertColors />
         <View style={styles.text}>
@@ -34,7 +34,7 @@ export function RoomListItem({ room, pinned, onPress, onTogglePin }: Props) {
             {room.name}
           </Text>
           <Text style={styles.description} numberOfLines={1}>
-            {room.description}
+            {room.subtitle}
           </Text>
         </View>
       </Pressable>

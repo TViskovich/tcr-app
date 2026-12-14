@@ -52,8 +52,13 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE || ' ' || SQLERRM;
 END;
 $$;
+-- A fixture message's id by its nonce. Signed-in callers cannot read
+-- client_nonce (20261214120000), so the lookup runs as the test's owner.
+CREATE FUNCTION pg_temp.mid(p_nonce uuid) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT id FROM public.chat_room_messages WHERE client_nonce = p_nonce;
+$$;
 GRANT EXECUTE ON FUNCTION pg_temp.login(uuid), pg_temp.logout(), pg_temp.u(int), pg_temp.r(int), pg_temp.n(int),
-  pg_temp.send(uuid, uuid, text, uuid), pg_temp.try_send(uuid, uuid, text, uuid) TO authenticated, anon;
+  pg_temp.send(uuid, uuid, text, uuid), pg_temp.try_send(uuid, uuid, text, uuid), pg_temp.mid(uuid) TO authenticated, anon;
 
 -- ── 1. Shape and privileges ─────────────────────────────────────────────
 SELECT ok((SELECT prosecdef AND proconfig = ARRAY['search_path=""'] AND pg_get_userbyid(proowner) = 'postgres'
@@ -298,7 +303,7 @@ SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.send_many(pg_temp.u(12), pg_temp.r(6), 8, 1200), 8, 'E sends eight');
 SELECT pg_temp.login(pg_temp.u(12));
 SELECT is((SELECT count(*)::int FROM public.chat_room_messages m, public.delete_my_chat_room_message(m.id) d
-           WHERE m.sender_id = pg_temp.u(12) AND m.client_nonce IN (pg_temp.n(1201), pg_temp.n(1202), pg_temp.n(1203))), 3,
+           WHERE m.sender_id = pg_temp.u(12) AND m.id IN (pg_temp.mid(pg_temp.n(1201)), pg_temp.mid(pg_temp.n(1202)), pg_temp.mid(pg_temp.n(1203)))), 3,
   'E deletes three of them');
 SELECT is(pg_temp.try_send(pg_temp.u(12), pg_temp.r(6), 'after deleting', pg_temp.n(1300)), '54000 rate_limited',
   'deleted messages still count towards the limit');
@@ -332,7 +337,7 @@ SELECT is(pg_temp.try_send(pg_temp.u(15), pg_temp.r(5), 'first', pg_temp.n(1600)
 SELECT is(pg_temp.try_send(pg_temp.u(15), pg_temp.r(6), 'other room', pg_temp.n(1602)), 'ok', 'slow mode applies to its own room only');
 SELECT pg_temp.login(pg_temp.u(15));
 SELECT ok((SELECT d.deleted_at IS NOT NULL FROM public.delete_my_chat_room_message(
-             (SELECT id FROM public.chat_room_messages WHERE client_nonce = pg_temp.n(1600))) d), 'V deletes the first message');
+             pg_temp.mid(pg_temp.n(1600))) d), 'V deletes the first message');
 SELECT is(pg_temp.try_send(pg_temp.u(15), pg_temp.r(5), 'second', pg_temp.n(1603)), '54000 slow_mode',
   'deleting it does not lift slow mode');
 SELECT is(pg_temp.try_send(pg_temp.u(3), pg_temp.r(5), 'someone else', pg_temp.n(1604)), 'ok', 'slow mode is per collector');
@@ -421,16 +426,16 @@ SELECT throws_ok(format('UPDATE public.chat_room_messages SET body = %L, deleted
   '42501', NULL, 'nor can a direct update');
 SELECT pg_temp.login(pg_temp.u(2));
 SELECT throws_ok(format('SELECT * FROM public.delete_my_chat_room_message(%L)',
-  (SELECT id FROM public.chat_room_messages WHERE client_nonce = pg_temp.n(25))), 'P0002', 'chat_message_not_found',
+  pg_temp.mid(pg_temp.n(25))), 'P0002', 'chat_message_not_found',
   'B cannot delete the owner''s message');
 SELECT throws_ok(format('SELECT * FROM public.delete_my_chat_room_message(%L)', gen_random_uuid()), 'P0002', 'chat_message_not_found',
   'an unknown message gives the same answer');
 SELECT pg_temp.login(pg_temp.u(8));
 SELECT throws_ok(format('SELECT * FROM public.delete_my_chat_room_message(%L)',
-  (SELECT id FROM public.chat_room_messages WHERE client_nonce = pg_temp.n(24))), 'P0002', 'chat_message_not_found',
+  pg_temp.mid(pg_temp.n(24))), 'P0002', 'chat_message_not_found',
   'a room owner cannot use author deletion on someone else''s message');
 RESET ROLE;
-SELECT ok((SELECT deleted_at IS NULL FROM public.chat_room_messages WHERE client_nonce = pg_temp.n(24)), '…which stays intact');
+SELECT ok((SELECT deleted_at IS NULL FROM public.chat_room_messages WHERE id = pg_temp.mid(pg_temp.n(24))), '…which stays intact');
 INSERT INTO public.chat_room_messages (id, room_id, sender_id, body, client_nonce) VALUES
   ('00000000-0000-4000-8000-0000c4b3000a', pg_temp.r(1), pg_temp.u(7), 'X before the ban', gen_random_uuid()),
   ('00000000-0000-4000-8000-0000c4b3000b', pg_temp.r(1), pg_temp.u(4), 'S before suspension', gen_random_uuid());
@@ -446,7 +451,7 @@ UPDATE private.chat_rooms_config SET enabled = false;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.login(pg_temp.u(9));
 SELECT throws_ok(format('SELECT * FROM public.delete_my_chat_room_message(%L)',
-  (SELECT id FROM public.chat_room_messages WHERE client_nonce = pg_temp.n(26))), '42501', 'chat_room_unavailable',
+  pg_temp.mid(pg_temp.n(26))), '42501', 'chat_room_unavailable',
   'with the gate off, deletion is unavailable too');
 
 SELECT * FROM finish();

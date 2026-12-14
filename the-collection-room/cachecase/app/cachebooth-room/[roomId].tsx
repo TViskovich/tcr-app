@@ -1,32 +1,46 @@
-// CacheBooth chat room (Community Expansion) — Phase 1: LOCAL UI ONLY.
+// CacheBooth chat room (Community Expansion): database-backed.
 //
-// One dynamic route for every room in components/cachebooth/chat-rooms.ts.
-// Messages live only in this screen's state: the room starts with fictional
-// sample messages (lib/cachebooth-room-messages.ts) and anything sent here
-// is appended locally and disappears when the screen closes. Nothing is
-// sent to or stored in Supabase; no realtime, membership or moderation.
-// The only network read is the signed-in user's own name and avatar, to
-// label the messages they compose.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+// The route parameter is the room's database id (from the Chat Rooms hub).
+// Everything comes from the server through hooks/use-chat-room-messages.ts:
+// the room (only if this collector may read it), their own mute or ban, the
+// newest 50 messages and older pages on scroll, sends with a client nonce,
+// author deletion, and reporting through the shared report sheet. History is
+// refreshed on entry, whenever the room comes back into view or the app
+// returns to the foreground, and from the ⋯ menu. No Realtime or polling yet.
+//
+// A sent message is one the server stored; that is all "Sent" means. Blocks
+// can still hide it from other members. When moderation hides or removes an
+// author's own message, the server tells that author alone (state only), and
+// the row says other members can't see it.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { getChatRoom, type ChatRoom } from '@/components/cachebooth/chat-rooms';
 import { RoomComposer } from '@/components/cachebooth/room/room-composer';
+import { RoomComposerNotice } from '@/components/cachebooth/room/room-composer-notice';
 import { RoomHeader } from '@/components/cachebooth/room/room-header';
-import { RoomMessageRow } from '@/components/cachebooth/room/room-message-row';
+import { RoomMessageRow, type RoomRowMessage, type RoomRowStatus } from '@/components/cachebooth/room/room-message-row';
 import { RoomNotice } from '@/components/cachebooth/room/room-notice';
 import { CHAT } from '@/components/conversation/conversation-theme';
+import { useReportFlow } from '@/components/moderation/report-sheet';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
+import { useChatRoomMessages } from '@/hooks/use-chat-room-messages';
+import { useForegroundGeneration } from '@/lib/app-foreground';
 import { useAuth } from '@/lib/auth';
-import {
-  createLocalMessage,
-  sampleRoomMessages,
-  startsGroup,
-  type RoomAuthor,
-  type RoomMessage,
-} from '@/lib/cachebooth-room-messages';
+import { restrictionUntilPhrase } from '@/lib/cachebooth-room-errors';
+import { startsGroup, type RoomMessage, type RoomModeration } from '@/lib/cachebooth-room-messages';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
@@ -34,102 +48,287 @@ import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 // with the keyboard closed the composer sits above it. Same clearance as
 // app/conversation/[id].tsx.
 const TAB_BAR_CLEARANCE = TAB_BAR_HEIGHT + 16;
+const PENDING_ROW_ID = 'pending-send';
+
+const formatUntil = (date: Date) =>
+  date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+type Row = {
+  message: RoomRowMessage;
+  startsGroup: boolean;
+  status?: RoomRowStatus;
+  // Own message hidden or removed by moderation (the server tells only the author).
+  moderation?: RoomModeration | null;
+  own: boolean;
+  stored: boolean;
+};
 
 export default function CacheBoothRoomScreen() {
   const { roomId } = useLocalSearchParams<{ roomId: string }>();
-  const room = getChatRoom(roomId);
-  return room ? <RoomView room={room} /> : <UnavailableRoom />;
+  const { session } = useAuth();
+  const userId = session?.user?.id;
+  // Keyed by account and room: either changing starts from an empty room, so
+  // no messages, drafts or sends carry across.
+  return <RoomScreen key={`${userId ?? 'signed-out'}:${roomId ?? ''}`} roomId={roomId} userId={userId} />;
 }
 
-function RoomView({ room }: { room: ChatRoom }) {
+function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: string | undefined }) {
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
-  const author = useOwnRoomAuthor();
+  const author = useOwnRoomAuthor(userId);
+  const chat = useChatRoomMessages(roomId, userId);
+  const { initialLoad, refresh } = chat;
+  const report = useReportFlow(userId);
   const listRef = useRef<FlatList<Row>>(null);
-  const sequence = useRef(0);
-  // Timestamps are labelled relative to when the room was opened.
-  const [openedAt] = useState(() => new Date());
-  const [messages, setMessages] = useState<RoomMessage[]>(() => sampleRoomMessages(room.id, openedAt));
   const [draft, setDraft] = useState('');
 
-  // Newest first for the inverted list, which keeps the latest message at
-  // the bottom and the view pinned there as messages are added.
-  const rows = useMemo<Row[]>(
-    () =>
-      messages
-        .map((message, i) => ({ message, startsGroup: startsGroup(messages[i - 1], message) }))
-        .reverse(),
-    [messages],
+  // First load for this account and room; later visits refresh.
+  useEffect(() => {
+    void initialLoad();
+  }, [initialLoad]);
+  const focusCount = useRef(0);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusCount.current++ > 0) void refresh();
+    }, [refresh]),
   );
+  const foreground = useForegroundGeneration();
+  const lastForeground = useRef(foreground);
+  useEffect(() => {
+    if (foreground === lastForeground.current) return;
+    lastForeground.current = foreground;
+    void refresh();
+  }, [foreground, refresh]);
 
-  const send = () => {
-    sequence.current += 1;
-    const message = createLocalMessage({
-      roomId: room.id,
-      author,
-      text: draft,
-      now: new Date(),
-      sequence: sequence.current,
-    });
-    if (!message) return;
-    setMessages((prev) => [...prev, message]);
+  // Newest first for the inverted list, which keeps the latest message at
+  // the bottom and the view pinned there as messages are added. An
+  // unconfirmed send is the newest row.
+  const rows = useMemo<Row[]>(() => {
+    const chronological: Row[] = chat.messages.map((message) => ({
+      message,
+      startsGroup: false,
+      own: message.authorId === userId,
+      stored: true,
+      moderation: message.authorId === userId ? message.moderation : null,
+      status: message.id === chat.lastSentId && !chat.pending && !message.moderation ? 'sent' : undefined,
+    }));
+    if (chat.pending && userId) {
+      chronological.push({
+        message: {
+          id: PENDING_ROW_ID,
+          authorId: userId,
+          authorName: author.name,
+          avatarUrl: author.avatarUrl,
+          badge: null,
+          createdAt: chat.pending.createdAt,
+          body: chat.pending.body,
+        },
+        startsGroup: false,
+        own: true,
+        stored: false,
+        status: chat.pending.state,
+      });
+    }
+    return chronological
+      .map((row, i) => ({ ...row, startsGroup: startsGroup(chronological[i - 1]?.message, row.message) }))
+      .reverse();
+  }, [chat.messages, chat.pending, chat.lastSentId, userId, author]);
+
+  const send = async () => {
+    const text = draft;
     setDraft('');
     // Bring the new message into view even if the list was scrolled up.
     requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
+    const result = await chat.send(text);
+    // Refused outright: the text goes back so nothing typed is lost.
+    if (!result.sent && result.restoreText !== null) {
+      const restore = result.restoreText;
+      setDraft((current) => (current ? current : restore));
+    }
   };
 
-  const hasSamples = messages.some((m) => m.sample);
+  function openFailedSendOptions() {
+    Alert.alert('Message not sent', undefined, [
+      { text: 'Try Again', onPress: () => void chat.retryPending() },
+      {
+        text: 'Edit Message',
+        onPress: async () => {
+          const outcome = await chat.editPending();
+          if (outcome.kind === 'edit') setDraft(outcome.text);
+          else if (outcome.kind === 'unknown') {
+            Alert.alert('Couldn’t check this message', 'Check your connection, then try again.');
+          }
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  function openOwnMessageOptions(message: RoomMessage) {
+    Alert.alert('Message', undefined, [
+      {
+        text: 'Delete Message',
+        style: 'destructive',
+        onPress: () =>
+          Alert.alert('Delete this message?', 'It will be removed from the room.', [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: async () => {
+                const result = await chat.deleteMessage(message.id);
+                if (!result.ok) Alert.alert('Couldn’t delete', result.message);
+              },
+            },
+          ]),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  function openOtherMessageOptions(message: RoomMessage) {
+    const username = message.authorUsername;
+    Alert.alert('Message', undefined, [
+      {
+        text: 'Report Message',
+        onPress: () =>
+          report.open({
+            type: 'room_message',
+            id: message.id,
+            label: username ? `Message from @${username}` : 'Message in this room',
+            ownerId: message.authorId,
+            ownerUsername: username,
+          }),
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  function openRoomOptions() {
+    Alert.alert('Room', undefined, [
+      { text: 'Refresh', onPress: () => void refresh() },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  const composerPadding = keyboardVisible ? 8 : Math.max(insets.bottom, 8) + TAB_BAR_CLEARANCE;
+
+  if (chat.access.status !== 'ready') {
+    const access = chat.access;
+    return (
+      <View style={styles.container}>
+        <RoomHeader title="Chat Room" subtitle="CacheBooth" topInset={insets.top} />
+        <View style={styles.centered}>
+          {access.status === 'loading' ? (
+            <ActivityIndicator color={PV2.textSecondary} accessibilityLabel="Loading chat room" />
+          ) : (
+            <>
+              <Text style={styles.centeredText}>
+                {access.status === 'unavailable' && access.ban
+                  ? `You can’t access this room${restrictionUntilPhrase(access.ban.expiresAt, formatUntil)}.`
+                  : access.message}
+              </Text>
+              {access.status === 'error' ? (
+                <Pressable
+                  onPress={() => void initialLoad()}
+                  style={({ pressed }) => [styles.retry, pressed && styles.retryPressed]}
+                  accessibilityRole="button">
+                  <Text style={styles.retryText}>Try Again</Text>
+                </Pressable>
+              ) : null}
+            </>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  const room = chat.access.room;
+  const readOnly = room.status !== 'active';
+  const composerLine = chat.notice?.message ?? chat.historyError;
 
   return (
     <View style={styles.container}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <RoomHeader title={room.name} subtitle={room.description} logo={room.logo} topInset={insets.top} />
+        <RoomHeader
+          title={room.name}
+          subtitle={room.subtitle}
+          logo={room.logo}
+          topInset={insets.top}
+          onOptions={openRoomOptions}
+        />
         {room.notice ? <RoomNotice title={room.notice.title} body={room.notice.body} /> : null}
-        <FlatList
-          ref={listRef}
-          style={styles.flex}
-          data={rows}
-          inverted
-          keyExtractor={(row) => row.message.id}
-          renderItem={({ item }) => (
-            <RoomMessageRow message={item.message} startsGroup={item.startsGroup} now={openedAt} />
-          )}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          // Inverted: the footer renders above the oldest message.
-          ListFooterComponent={hasSamples ? <SamplesLabel /> : null}
-        />
-        <RoomComposer
-          value={draft}
-          onChangeText={setDraft}
-          onSend={send}
-          placeholder={`Message ${room.name}...`}
-          bottomPadding={keyboardVisible ? 8 : Math.max(insets.bottom, 8) + TAB_BAR_CLEARANCE}
-        />
+        {rows.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyText}>No messages yet. Start the conversation.</Text>
+          </View>
+        ) : (
+          <FlatList
+            ref={listRef}
+            style={styles.flex}
+            data={rows}
+            inverted
+            keyExtractor={(row) => row.message.id}
+            renderItem={({ item }) => (
+              <RoomMessageRow
+                message={item.message}
+                startsGroup={item.startsGroup}
+                now={chat.now}
+                status={item.status}
+                moderation={item.moderation}
+                onPress={item.status === 'failed' ? openFailedSendOptions : undefined}
+                onLongPress={
+                  item.status === 'failed'
+                    ? openFailedSendOptions
+                    : !item.stored
+                      ? undefined
+                      : item.own
+                        ? () => openOwnMessageOptions(item.message as RoomMessage)
+                        : () => openOtherMessageOptions(item.message as RoomMessage)
+                }
+              />
+            )}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            // Inverted: the end is the top, so this loads older messages; the
+            // rows already on screen keep their position.
+            onEndReached={() => void chat.loadOlder()}
+            onEndReachedThreshold={0.4}
+            // Inverted: the footer renders above the oldest message.
+            ListFooterComponent={
+              chat.loadingOlder ? (
+                <ActivityIndicator style={styles.olderSpinner} color={PV2.textSecondary} />
+              ) : null
+            }
+          />
+        )}
+        {composerLine ? <RoomComposerNotice message={composerLine} /> : null}
+        {chat.mute ? (
+          <RoomComposerNotice
+            replacesComposer
+            bottomPadding={composerPadding}
+            message={`You’re muted in this room${restrictionUntilPhrase(chat.mute.expiresAt, formatUntil)}. You can still read messages.`}
+          />
+        ) : readOnly ? (
+          <RoomComposerNotice
+            replacesComposer
+            bottomPadding={composerPadding}
+            message="This room is read-only right now."
+          />
+        ) : (
+          <RoomComposer
+            value={draft}
+            onChangeText={setDraft}
+            onSend={() => void send()}
+            placeholder={`Message ${room.name}...`}
+            bottomPadding={composerPadding}
+            locked={!!chat.pending}
+            sendBlocked={!!chat.notice?.until}
+          />
+        )}
       </KeyboardAvoidingView>
-    </View>
-  );
-}
-
-type Row = { message: RoomMessage; startsGroup: boolean };
-
-function SamplesLabel() {
-  return (
-    <Text style={styles.samplesLabel}>
-      Sample messages from fictional collectors. Messages you send stay on this device and disappear when you leave.
-    </Text>
-  );
-}
-
-function UnavailableRoom() {
-  const insets = useSafeAreaInsets();
-  return (
-    <View style={styles.container}>
-      <RoomHeader title="Chat Room" subtitle="CacheBooth" topInset={insets.top} />
-      <View style={styles.unavailable}>
-        <Text style={styles.unavailableText}>This chat room isn’t available.</Text>
-      </View>
+      {report.sheet}
     </View>
   );
 }
@@ -149,13 +348,13 @@ function useKeyboardVisible() {
   return visible;
 }
 
-// The signed-in user's name and avatar for locally composed messages:
+// The signed-in collector's name and avatar, for their own unconfirmed send:
 // display name, else @username, else "You" until (or unless) it loads.
-function useOwnRoomAuthor(): RoomAuthor {
-  const { session } = useAuth();
-  const userId = session?.user?.id;
+function useOwnRoomAuthor(userId: string | undefined) {
   const [profile, setProfile] = useState<{ username: string; display_name: string | null; avatar_url: string | null } | null>(null);
 
+  // The room screen is keyed by account, so this never shows another
+  // account's profile.
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
@@ -172,11 +371,13 @@ function useOwnRoomAuthor(): RoomAuthor {
     };
   }, [userId]);
 
-  return {
-    id: userId ?? 'local-user',
-    name: profile?.display_name?.trim() || profile?.username || 'You',
-    avatarUrl: profile?.avatar_url ?? null,
-  };
+  return useMemo(
+    () => ({
+      name: profile?.display_name?.trim() || (profile?.username ? `@${profile.username}` : 'You'),
+      avatarUrl: profile?.avatar_url ?? null,
+    }),
+    [profile],
+  );
 }
 
 const styles = StyleSheet.create({
@@ -190,24 +391,47 @@ const styles = StyleSheet.create({
   listContent: {
     paddingBottom: 12,
   },
-  samplesLabel: {
-    marginTop: 12,
-    marginHorizontal: 24,
-    color: PV2.textTertiary,
-    fontSize: 12,
-    lineHeight: 17,
-    textAlign: 'center',
+  olderSpinner: {
+    marginVertical: 14,
   },
-  unavailable: {
+  empty: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
-  unavailableText: {
+  emptyText: {
+    color: PV2.textTertiary,
+    fontSize: 15,
+    textAlign: 'center',
+  },
+  centered: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+    paddingHorizontal: 24,
+  },
+  centeredText: {
     color: PV2.textSecondary,
     fontSize: 18,
     fontWeight: '600',
     textAlign: 'center',
+  },
+  retry: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: CHAT.controlBg,
+    borderWidth: 1,
+    borderColor: CHAT.controlBorder,
+  },
+  retryPressed: {
+    opacity: 0.6,
+  },
+  retryText: {
+    color: PV2.actionPrimary,
+    fontSize: 15,
+    fontWeight: '600',
   },
 });

@@ -16,7 +16,9 @@ export type ReportTargetType =
   | 'gallery_comment'
   | 'message'
   | 'collection_item'
-  | 'folder';
+  | 'folder'
+  // A CacheBooth chat room message (20261213140000_chat_room_moderation.sql).
+  | 'room_message';
 
 export type ReportReason =
   | 'spam'
@@ -70,6 +72,7 @@ export const REPORT_TITLES: Record<ReportTargetType, string> = {
   message: 'Report message',
   collection_item: 'Report item',
   folder: 'Report collection',
+  room_message: 'Report message',
 };
 
 // No promise about how fast reports are reviewed (no operational review

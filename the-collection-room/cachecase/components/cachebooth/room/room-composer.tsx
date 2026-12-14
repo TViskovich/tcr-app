@@ -21,14 +21,18 @@ type Props = {
   onSend: () => void;
   placeholder: string;
   bottomPadding: number;
+  // The field can't be edited (a send is in flight or unresolved).
+  locked?: boolean;
+  // Send can't be pressed yet (cooldown), though typing continues.
+  sendBlocked?: boolean;
 };
 
 // Room message composer, styled like the DM composer: a reserved + for
 // attachments, a growing multiline input, and Send (disabled while the
 // draft is empty or whitespace). Return inserts a line break; Send sends.
 // The + is a visual placeholder (not a button) until attachments exist.
-export function RoomComposer({ value, onChangeText, onSend, placeholder, bottomPadding }: Props) {
-  const canSend = value.trim().length > 0;
+export function RoomComposer({ value, onChangeText, onSend, placeholder, bottomPadding, locked, sendBlocked }: Props) {
+  const canSend = value.trim().length > 0 && !locked && !sendBlocked;
   // The input's height comes from an invisible copy of the draft (same font,
   // line height and width) rather than the input's own content-size events,
   // which iOS stops sending once the input scrolls. So the box grows and
@@ -56,13 +60,14 @@ export function RoomComposer({ value, onChangeText, onSend, placeholder, bottomP
             {value.endsWith('\n') || value.length === 0 ? `${value} ` : value}
           </Text>
           <TextInput
-            style={[styles.input, { height: inputHeight }]}
+            style={[styles.input, locked && styles.inputLocked, { height: inputHeight }]}
             value={value}
             onChangeText={onChangeText}
             placeholder={placeholder}
             placeholderTextColor={PV2.textTertiary}
             selectionColor={CHAT.accent}
             multiline
+            editable={!locked}
             scrollEnabled={capped}
             textAlignVertical="top"
             maxLength={ROOM_MESSAGE_MAX_LENGTH}
@@ -127,6 +132,9 @@ const styles = StyleSheet.create({
     color: PV2.textPrimary,
     paddingTop: INPUT_PADDING_Y,
     paddingBottom: INPUT_PADDING_Y,
+  },
+  inputLocked: {
+    opacity: 0.5,
   },
   measure: {
     position: 'absolute',

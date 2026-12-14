@@ -1,10 +1,10 @@
 /// <reference types="node" />
-// Unit tests for the Chat Rooms hub's local pinning helpers.
+// Unit tests for the Chat Rooms hub's pinning helpers.
 // Run: node --test lib/cachebooth-room-pins.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { pinnedRooms, togglePinnedRoom } from './cachebooth-room-pins.ts';
+import { pinnedRooms, setRoomPinned, togglePinnedRoom } from './cachebooth-room-pins.ts';
 
 const rooms = [{ id: 'cachecase' }, { id: 'b' }, { id: 'c' }];
 
@@ -28,4 +28,15 @@ test('pinnedRooms keeps the rooms list order and ignores unknown ids', () => {
 
 test('pinnedRooms is empty when nothing is pinned', () => {
   assert.deepEqual(pinnedRooms(rooms, new Set()), []);
+});
+
+test('setRoomPinned sets the given state without mutating the input', () => {
+  const none = new Set<string>();
+  const pinned = setRoomPinned(none, 'b', true);
+  assert.deepEqual([...pinned], ['b']);
+  assert.equal(none.size, 0);
+  // Already in that state: the same set comes back.
+  assert.equal(setRoomPinned(pinned, 'b', true), pinned);
+  assert.equal(setRoomPinned(pinned, 'b', false).size, 0);
+  assert.deepEqual([...pinned], ['b']);
 });
