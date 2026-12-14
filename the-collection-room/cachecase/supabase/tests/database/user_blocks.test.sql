@@ -68,8 +68,8 @@ SELECT is((SELECT count(*)::int FROM pg_trigger WHERE tgrelid = 'public.grail_ra
   'grail ratings are guarded against re-pointing (blocking and lifecycle)');
 SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.notifications'::regclass AND tgname = 'user_block_notification_guard'),
   'notifications between a blocked pair are suppressed');
-SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname = 'user_block_read_guard'), 20,
-  '20 tables have the block read guard');
+SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname = 'user_block_read_guard'), 21,
+  '21 tables have the block read guard (chat_room_messages added 20261213120000)');
 SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname = 'user_block_read_guard'
              AND (permissive <> 'RESTRICTIVE' OR roles <> '{authenticated}' OR cmd <> 'SELECT')), 0,
   'every block read guard is RESTRICTIVE, SELECT-only and signed-in only (anon reads unchanged)');
