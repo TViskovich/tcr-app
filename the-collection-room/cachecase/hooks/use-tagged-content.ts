@@ -5,15 +5,18 @@ import { attachPrimaryImageIds } from '@/lib/item-images';
 import { supabase } from '@/lib/supabase';
 import type { CollectionItem, Folder } from '@/types';
 
-// Profile V2's Tagged tab: the Items and Collections other collectors have
-// tagged `profileUserId` in (collection_item_tags / folder_tags,
+// The Items and Collections other collectors have tagged `profileUserId` in
+// (collection_item_tags / folder_tags,
 // supabase/migrations/20261102120000_add_collector_tagging.sql). Always the
 // profile being VIEWED — the viewer only changes what RLS lets them see:
 // a tag row, and the content it points to, are readable exactly when that
 // item/collection is (owner, public flag, nested-folder privacy, Grails).
 // The content is the original owner's; nothing is copied.
 //
-// Not saved content: saved_cards / saved_folders stay with the Saved screen.
+// Not currently displayed: Profile → Tagged now lists the viewer's own
+// bookmarks (saved_cards / saved_folders via hooks/use-saved.ts). Kept, with
+// the rest of collector tagging (lib/content-tags.ts, the Tag sheet,
+// notifications), for a future surface.
 
 type Owner = { ownerUsername: string; ownerDisplayName: string | null; ownerAvatarUrl: string | null };
 

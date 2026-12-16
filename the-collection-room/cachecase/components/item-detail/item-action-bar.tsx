@@ -34,6 +34,14 @@ type Props = {
   // where tagging isn't available (database without the migration): no
   // button at all, the row is exactly as before.
   onPressTag?: () => void;
+  // Bookmark (saved_cards via hooks/use-saved.ts's useSavedCard) — saves
+  // the item to your Profile → Tagged tab. Passed only for a signed-in
+  // viewer who doesn't own the item; omitted (the owner, or signed out) =
+  // no button at all. Filled + PV2.accent when saved, as before the
+  // bookmark-removal pass.
+  onPressBookmark?: () => void;
+  isSaved?: boolean;
+  savingBookmark?: boolean;
 };
 
 // One row now: CacheCase ID on the left, Comment/Like/Share grouped on the
@@ -51,6 +59,9 @@ export function ItemActionBar({
   onPressLike,
   onPressShare,
   onPressTag,
+  onPressBookmark,
+  isSaved = false,
+  savingBookmark = false,
 }: Props) {
   return (
     <View style={styles.row}>
@@ -111,6 +122,24 @@ export function ItemActionBar({
             accessibilityRole="button"
             accessibilityLabel="Tag">
             <IconSymbol name="tag" size={20} color={PV2.textPrimary} />
+          </TouchableOpacity>
+        ) : null}
+
+        {onPressBookmark ? (
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={onPressBookmark}
+            disabled={savingBookmark}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? 'Remove bookmark' : 'Bookmark'}
+            accessibilityState={{ selected: isSaved, disabled: savingBookmark }}
+            testID="item-bookmark-button">
+            <IconSymbol
+              name={isSaved ? 'bookmark.fill' : 'bookmark'}
+              size={20}
+              color={isSaved ? PV2.accent : PV2.textPrimary}
+            />
           </TouchableOpacity>
         ) : null}
       </View>

@@ -15,8 +15,10 @@ import { PV2 } from './profile-v2-theme';
 // wires them up as selectable states — see profile-v2-screen.tsx for each
 // one's actual content (ProfileV2ItemsGrid and ProfileV2Tagged
 // respectively). 'tagged' keeps its "Tagged" label here even though its
-// content is the existing bookmark/save repository, not literal tags —
-// this file only owns the tab strip, not what renders below it.
+// content is the viewer's own bookmarks (saved_cards / saved_folders), not
+// collector tags — this file only owns the tab strip, not what renders
+// below it. Bookmarks are private, so the pill exists only on your own
+// profile (showTagged).
 export type ProfileV2Section = 'posts' | 'collections' | 'items' | 'tagged' | 'cachecase' | 'transfer';
 
 // Every label fits its pill at full size on the narrowest supported width
@@ -48,6 +50,9 @@ const INACTIVE_STROKE_OPACITY = 0.5;
 type Props = {
   active: ProfileV2Section;
   onChange: (section: ProfileV2Section) => void;
+  // Whether the Tagged pill exists at all — your own profile only (it lists
+  // your private bookmarks). false: three pills share the row evenly.
+  showTagged: boolean;
   // The profile OWNER's banner (profiles.banner_variant), so a visitor sees
   // the owner's theme. null = legacy neon, same as the identity card.
   bannerVariant: ProfileBannerVariant | null;
@@ -76,13 +81,15 @@ type Props = {
 // Hold time on a pill before its long-press action fires.
 const LONG_PRESS_MS = 400;
 
-// Four evenly-spaced pill tabs directly under ProfileV2IdentityCard —
+// Evenly-spaced pill tabs (four on your own profile, three — no Tagged — on
+// anyone else's) directly under ProfileV2IdentityCard —
 // replaces the old snap-to-center carousel (ProfileV2Selector) for Profile
 // V3's shared shell. Static row, no scroll/animation: tapping a pill just
 // sets `active` directly.
 export function ProfileV2TabRow({
   active,
   onChange,
+  showTagged,
   bannerVariant,
   onCollectionLongPress,
   collectionLongPressHint,
@@ -104,7 +111,7 @@ export function ProfileV2TabRow({
 
   return (
     <View style={styles.row}>
-      {TABS.map((tab) => {
+      {TABS.filter((tab) => showTagged || tab.section !== 'tagged').map((tab) => {
         const selected = tab.section === active;
         // Keyed off `active` itself (never a separate, possibly stale flag).
         // Selected: the pill's long-press action. Not selected: a no-op

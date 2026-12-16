@@ -1,11 +1,11 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { ActivityIndicator, Dimensions, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
 
-import { type TaggedCardEntry, type TaggedFolderEntry, useTaggedContent } from '@/hooks/use-tagged-content';
+import { type SavedCardEntry, type SavedFolderEntry, useSavedAll } from '@/hooks/use-saved';
 import { useSignedFolderCovers } from '@/hooks/use-signed-folder-covers';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { COMPACT_IMAGE_TIER } from '@/lib/image-tiers';
@@ -25,34 +25,41 @@ const CELL_HEIGHT = CELL_WIDTH / CARD_ASPECT_RATIO;
 const LOADING_PLACEHOLDER_COUNT = 9;
 
 type TaggedEntry =
-  | { kind: 'folder'; taggedAt: string; folder: TaggedFolderEntry }
-  | { kind: 'card'; taggedAt: string; card: TaggedCardEntry };
+  | { kind: 'folder'; savedAt: string; folder: SavedFolderEntry }
+  | { kind: 'card'; savedAt: string; card: SavedCardEntry };
 
 type Props = {
-  // The profile being VIEWED, not necessarily the signed-in viewer.
+  // The signed-in viewer's own id. The Tagged tab only exists on your own
+  // profile (profile-v2-screen.tsx / profile-v2-tab-row.tsx hide it for
+  // everyone else), and bookmarks are private: the saved_* tables' RLS
+  // returns only the signed-in user's own rows.
   userId: string;
-  // Whether the viewer is looking at their own profile — only changes the
-  // empty-state description ("you've" vs "this collector has").
-  isOwnProfile?: boolean;
   onPressItem: (item: CollectionItem) => void;
   onPressFolder: (folder: Folder) => void;
-  // The tagged items this tab is showing, whenever they (re)load — Profile's
+  // The saved items this tab is showing, whenever they (re)load — Profile's
   // Search Tagged Items searches exactly these, never a wider item set.
-  onCardsChange?: (cards: TaggedCardEntry[]) => void;
+  onCardsChange?: (cards: SavedCardEntry[]) => void;
 };
 
-// Profile V2's "Tagged" tab: the Items and Collections other collectors
-// have tagged this profile in (hooks/use-tagged-content.ts — collector
-// tagging, not bookmarks; saved content lives on the Saved screen). Shown
-// on every profile, to every viewer, limited by RLS to content that viewer
-// can see: a private, nested-private or deleted item/collection simply
-// isn't returned. Tiles open the original owner's Item / Collection Detail.
-// Reloaded whenever the profile regains focus, so a removed tag or content
-// that turned private drops out on return.
-export function ProfileV2Tagged({ userId, isOwnProfile = false, onPressItem, onPressFolder, onCardsChange }: Props) {
-  const { folders, cards, loading, failed, refresh } = useTaggedContent(userId);
+// Profile V2's "Tagged" tab: the Items and Collections you've bookmarked
+// (saved_cards / saved_folders via hooks/use-saved.ts's useSavedAll — the
+// Bookmark buttons on Item Detail and Collection Detail). The label stays
+// "Tagged"; only the data source changed. Collector tagging
+// (hooks/use-tagged-content.ts) still exists — tags, notifications — but is
+// no longer listed here. Owner-only. Tiles open the original owner's Item /
+// Collection Detail. Reloaded whenever the profile regains focus, so an
+// item un-bookmarked (or deleted / made private) drops out on return.
+export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsChange }: Props) {
+  const { folders, cards, loading, failed, refresh } = useSavedAll(userId);
+  // useSavedAll loads on mount by itself; reload on every LATER focus only,
+  // so the first appearance doesn't fire the same queries twice.
+  const focusedOnceRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
+      if (!focusedOnceRef.current) {
+        focusedOnceRef.current = true;
+        return;
+      }
       void refresh();
     }, [refresh]),
   );
@@ -94,9 +101,8 @@ export function ProfileV2Tagged({ userId, isOwnProfile = false, onPressItem, onP
           <>
             <Text style={styles.emptyTitle}>No tagged items yet</Text>
             <Text style={styles.emptyBody}>
-              {isOwnProfile
-                ? 'Items and collections you’ve been tagged in will appear here.'
-                : 'Items and collections this collector has been tagged in will appear here.'}
+              Tap the bookmark on another collector’s item or collection to save it here. Only you can see what you’ve
+              saved.
             </Text>
           </>
         )}
@@ -104,13 +110,13 @@ export function ProfileV2Tagged({ userId, isOwnProfile = false, onPressItem, onP
     );
   }
 
-  // One merged, most-recently-tagged-first feed — folders and cards are
-  // different shapes, but both are "things this profile was tagged in", so
-  // they read as a single tab rather than two separate sub-sections.
+  // One merged, most-recently-saved-first feed — folders and cards are
+  // different shapes, but both are "things you bookmarked", so they read as
+  // a single tab rather than two separate sub-sections.
   const merged: TaggedEntry[] = [
-    ...folders.map((folder) => ({ kind: 'folder' as const, taggedAt: folder.taggedAt, folder })),
-    ...cards.map((card) => ({ kind: 'card' as const, taggedAt: card.taggedAt, card })),
-  ].sort((a, b) => b.taggedAt.localeCompare(a.taggedAt));
+    ...folders.map((folder) => ({ kind: 'folder' as const, savedAt: folder.savedAt, folder })),
+    ...cards.map((card) => ({ kind: 'card' as const, savedAt: card.savedAt, card })),
+  ].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 
   return (
     <View style={styles.grid}>
@@ -140,7 +146,7 @@ function FolderTile({
   cover,
   onPress,
 }: {
-  folder: TaggedFolderEntry;
+  folder: SavedFolderEntry;
   cover: { uri: string; cacheKey?: string } | null;
   onPress: () => void;
 }) {
@@ -169,7 +175,7 @@ function CardTile({
   imageUrl,
   onPress,
 }: {
-  card: TaggedCardEntry;
+  card: SavedCardEntry;
   imageUrl: string | undefined;
   onPress: () => void;
 }) {

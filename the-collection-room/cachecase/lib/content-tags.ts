@@ -9,7 +9,8 @@ import { supabase } from '@/lib/supabase';
 // the database; this module only reads/writes through the signed-in client
 // (RLS applies) and turns the server's error tokens into words.
 //
-// Not bookmarking: saved_cards / saved_folders are a separate feature.
+// Not bookmarking: saved_cards / saved_folders are a separate feature, and
+// they — not collector tags — are what Profile → Tagged lists.
 
 export type TagTarget = { kind: 'item' | 'collection'; id: string };
 

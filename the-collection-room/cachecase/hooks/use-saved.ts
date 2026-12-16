@@ -142,6 +142,11 @@ export function useSavedAll(currentUserId: string | undefined) {
   const [cards, setCards] = useState<SavedCardEntry[]>([]);
   const [grails, setGrails] = useState<SavedGrailsEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  // True when the latest load hit an error (a saved_* or entity query
+  // failed, or the load threw). Lists still commit whatever did load —
+  // app/saved.tsx ignores this; Profile's Tagged tab uses it for its
+  // "Couldn't load" / Try again state when nothing could be shown.
+  const [failed, setFailed] = useState(false);
   // Holds the AbortController for whichever load() batch is currently
   // "active" (the only one allowed to commit state) — same mechanism as
   // hooks/use-profile.ts. refresh() (exposed below) reuses this same load,
@@ -159,6 +164,7 @@ export function useSavedAll(currentUserId: string | undefined) {
       setFolders([]);
       setCards([]);
       setGrails([]);
+      setFailed(false);
       setLoading(false);
       return;
     }
@@ -188,6 +194,8 @@ export function useSavedAll(currentUserId: string | undefined) {
       ]);
 
       if (abortControllerRef.current !== controller || controller.signal.aborted) return;
+
+      let hadError = !!(foldersRes.error || cardsRes.error || grailsRes.error);
 
       const folderRows = (foldersRes.data ?? []) as { folder_id: string; created_at: string }[];
       const cardRows   = (cardsRes.data  ?? []) as { item_id: string;   created_at: string }[];
@@ -224,6 +232,9 @@ export function useSavedAll(currentUserId: string | undefined) {
       ]);
 
       if (abortControllerRef.current !== controller || controller.signal.aborted) return;
+
+      // The empty-list placeholders above have no `error` field.
+      hadError ||= [folderData, cardData, grailProfileData].some((r) => 'error' in r && !!r.error);
 
       const folderList = (folderData.data ?? []) as Folder[];
       // Attaches primary_image_id (item-images beta privacy hardening,
@@ -305,9 +316,12 @@ export function useSavedAll(currentUserId: string | undefined) {
           })
           .filter((x): x is SavedGrailsEntry => x !== null),
       );
+      setFailed(hadError);
+      if (hadError && __DEV__) console.warn('[useSavedAll] a saved-content query failed');
     } catch (e) {
       if (controller.signal.aborted || abortControllerRef.current !== controller) return;
       if (__DEV__) console.error('[useSavedAll] load failed:', e);
+      setFailed(true);
     } finally {
       if (abortControllerRef.current === controller) {
         abortControllerRef.current = null;
@@ -321,5 +335,5 @@ export function useSavedAll(currentUserId: string | undefined) {
     return () => abortControllerRef.current?.abort();
   }, [load]);
 
-  return { folders, cards, grails, loading, refresh: load };
+  return { folders, cards, grails, loading, failed, refresh: load };
 }

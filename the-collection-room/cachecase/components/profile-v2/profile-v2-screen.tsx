@@ -53,8 +53,7 @@ import {
 } from '@/hooks/use-grail-slots';
 import { useProfile } from '@/hooks/use-profile';
 import { type ProfileViewMode, useProfileViewMode } from '@/hooks/use-profile-view-mode';
-import { useSavedGrails } from '@/hooks/use-saved';
-import type { TaggedCardEntry } from '@/hooks/use-tagged-content';
+import { type SavedCardEntry, useSavedGrails } from '@/hooks/use-saved';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import { prefetchFolderHeaderCover, useSignedFolderCovers } from '@/hooks/use-signed-folder-covers';
 import { prefetchItemDetailImages, useSignedItemImages } from '@/hooks/use-signed-item-images';
@@ -564,12 +563,12 @@ export function ProfileV2Screen({ userId }: Props) {
     setShowItemSearch(true);
   }
   // Own profile only: long-pressing the Tagged pill (while Tagged is
-  // active) opens Search Tagged Items over exactly the tagged items the
+  // active) opens Search Tagged Items over exactly the bookmarked items the
   // Tagged tab is showing — ProfileV2Tagged hands them up (onCardsChange),
   // so there's no second query and no wider item set. A result opens what
-  // tapping it in the Tagged grid opens (handleGrailItemPress). On another
-  // collector's profile the long-press is a no-op (see the tab row props).
-  const [taggedCards, setTaggedCards] = useState<TaggedCardEntry[]>([]);
+  // tapping it in the Tagged grid opens (handleGrailItemPress). Another
+  // collector's profile has no Tagged pill at all (bookmarks are private).
+  const [taggedCards, setTaggedCards] = useState<SavedCardEntry[]>([]);
   const [showTaggedSearch, setShowTaggedSearch] = useState(false);
   function handleTaggedLongPress() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -858,14 +857,24 @@ export function ProfileV2Screen({ userId }: Props) {
   // until re-signed) and no image re-decode/fade-in. Only for tabs that
   // render this screen's own resident data (posts/folders/allItems, loaded
   // and refreshed by the hooks above regardless of tab) — 'tagged' keeps
-  // remounting, and also reloads on focus (useTaggedContent), so tag
-  // removals and visibility changes show up on return. Scoped to the userId it was recorded for: a
+  // remounting, and also reloads on focus (ProfileV2Tagged / useSavedAll),
+  // so un-bookmarks and visibility changes show up on return. Scoped to the userId it was recorded for: a
   // different profile starts over with just its current tab mounted, so no
   // hidden tab from the previous profile survives.
   const [visitedSections, setVisitedSections] = useState<{
     userId: string;
     sections: ReadonlySet<ProfileV2Section>;
   }>(() => ({ userId, sections: new Set<ProfileV2Section>(['posts']) }));
+
+  // Tagged is your own bookmarks — it doesn't exist on anyone else's
+  // profile (the tab row hides its pill, and its body never renders there).
+  // If this screen instance ends up showing someone else's profile while
+  // Tagged was selected (or the session changes), fall back to Posts so no
+  // tab is left selected without a pill. Adjusted during render (React's
+  // "adjusting state when a prop changes" pattern), not in an effect, so a
+  // frame with no selected tab is never committed.
+  const showTaggedTab = isOwnProfile && !!currentUserId;
+  if (section === 'tagged' && !showTaggedTab) setSection('posts');
 
   function handleSectionChange(next: ProfileV2Section) {
     if (next !== section) {
@@ -2873,6 +2882,7 @@ export function ProfileV2Screen({ userId }: Props) {
               <ProfileV2TabRow
                 active={section}
                 onChange={handleSectionChange}
+                showTagged={showTaggedTab}
                 bannerVariant={resolveProfileBannerVariant(profile.banner_variant)}
                 onCollectionLongPress={currentUserId ? handleCollectionLongPress : undefined}
                 collectionLongPressHint={
@@ -2882,9 +2892,8 @@ export function ProfileV2Screen({ userId }: Props) {
                 postsLongPressHint="Long press to create a post"
                 onItemsLongPress={handleItemsLongPress}
                 itemsLongPressHint="Long press to search items"
-                // Visitor: a no-op, so a long hold neither opens anything nor
-                // switches tabs on release; no hint, since it does nothing.
-                onTaggedLongPress={isOwnProfile && currentUserId ? handleTaggedLongPress : () => {}}
+                // Own profile only — a visitor has no Tagged pill at all.
+                onTaggedLongPress={isOwnProfile && currentUserId ? handleTaggedLongPress : undefined}
                 taggedLongPressHint={isOwnProfile ? 'Long press to search tagged items' : undefined}
               />
             )}
@@ -3229,18 +3238,18 @@ export function ProfileV2Screen({ userId }: Props) {
                   </View>
                 )}
 
-                {/* Tagged: Items / Collections other collectors tagged this
-                    profile in (hooks/use-tagged-content.ts — collector
-                    tagging; saved content stays on the Saved screen).
-                    Same navigation handlers Grails already uses for an
-                    item/collection tap — no parallel navigation path. */}
-                {section === 'tagged' && (
+                {/* Tagged: the Items / Collections you've bookmarked
+                    (saved_cards / saved_folders via useSavedAll). Private
+                    — own profile only; collector-tagged content is no
+                    longer listed here. Same navigation handlers Grails
+                    already uses for an item/collection tap — no parallel
+                    navigation path. */}
+                {section === 'tagged' && showTaggedTab && !!currentUserId && (
                   <ProfileV2Tagged
-                    userId={userId}
-                    isOwnProfile={isOwnProfile}
+                    userId={currentUserId}
                     onPressItem={handleGrailItemPress}
                     onPressFolder={handleGrailCollectionPress}
-                    onCardsChange={isOwnProfile ? setTaggedCards : undefined}
+                    onCardsChange={setTaggedCards}
                   />
                 )}
 

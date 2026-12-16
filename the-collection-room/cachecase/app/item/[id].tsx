@@ -48,6 +48,7 @@ import { useItemGrailMembership } from '@/hooks/use-item-grail-membership';
 import { useItemImages } from '@/hooks/use-item-images';
 import { invalidateFolderCoversForItemChange } from '@/hooks/use-signed-folder-covers';
 import { useItemLikes } from '@/hooks/use-item-likes';
+import { useSavedCard } from '@/hooks/use-saved';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useRegisteredCardForItem } from '@/hooks/use-registered-card';
 import { BETA_FEATURES } from '@/lib/beta-features';
@@ -720,6 +721,16 @@ export default function ItemDetailScreen() {
   // Collector tagging — Tag action only where the database has it.
   const taggingAvailable = useTaggingAvailable();
   const [tagSheetVisible, setTagSheetVisible] = useState(false);
+  // Bookmark (saved_cards) — saves another collector's item to your Profile
+  // → Tagged tab. Only once the item has loaded and only for a signed-in
+  // non-owner: null keeps the hook idle (no query) for the owner, so an
+  // owner is never offered a control to bookmark their own item.
+  const canBookmark = !!currentUserId && !!item && !isOwner;
+  const {
+    isSaved: itemSaved,
+    saving: savingItemBookmark,
+    toggle: toggleItemBookmark,
+  } = useSavedCard(canBookmark ? item.id : null, currentUserId);
   // Sender Transferred-Out Item Lifecycle — a top-level derived flag, not
   // a separate query: collection_status already comes back on the same
   // row this screen fetches by id. Used both to gate the header Edit
@@ -1996,11 +2007,9 @@ export default function ItemDetailScreen() {
     <AnchoredMenuHost style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      {/* Non-owner viewers get no header-right control — unchanged from
-          before. The ItemActionBar bookmark that used to sit lower on the
-          screen is gone (Bookmark-removal pass); that row's right-hand
-          slot is now Share (handleShare, below), shown for every viewer
-          including the owner. */}
+      {/* Non-owner viewers get the Report "..." as their header-right
+          control. Bookmark lives in ItemActionBar (below), after
+          Share/Tag, for non-owners only. */}
       <ItemDetailHeaderBar
         insetsTop={insets.top}
         title={headerTitle}
@@ -2541,6 +2550,9 @@ export default function ItemDetailScreen() {
                 onPressLike={toggleItemLike}
                 onPressShare={() => setShareSheetVisible(true)}
                 onPressTag={taggingAvailable ? () => setTagSheetVisible(true) : undefined}
+                onPressBookmark={canBookmark ? toggleItemBookmark : undefined}
+                isSaved={itemSaved}
+                savingBookmark={savingItemBookmark}
               />
 
               <ItemIdentity title={identity.title} subtitleLines={identity.subtitleLines} />

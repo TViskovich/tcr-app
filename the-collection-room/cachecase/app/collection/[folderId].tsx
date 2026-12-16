@@ -57,6 +57,7 @@ import {
   useItems,
 } from '@/hooks/use-collection';
 import { useFolderLikes } from '@/hooks/use-folder-likes';
+import { useSavedFolder } from '@/hooks/use-saved';
 import { useCollectionItemSearch } from '@/hooks/use-item-search';
 import {
   invalidateFolderCoversForItemChange,
@@ -442,6 +443,38 @@ export default function CollectionFolderScreen() {
   const taggingAvailable = useTaggingAvailable();
   const [tagSheetVisible, setTagSheetVisible] = useState(false);
   const isPrivate = folder !== null && !folder.is_public && !isOwner;
+  // Bookmark (saved_folders) — saves another collector's collection to your
+  // Profile → Tagged tab. Signed-in non-owners only, and only for a public
+  // collection (the Tagged tab, via useSavedAll, lists public collections
+  // only, so a bookmark on anything else would never show up). null keeps
+  // the hook idle (no query) everywhere else.
+  const canBookmark = !!currentUserId && !!folder && !isOwner && folder.is_public;
+  const {
+    isSaved: folderSaved,
+    saving: savingFolderBookmark,
+    toggle: toggleFolderBookmark,
+  } = useSavedFolder(canBookmark ? folder.id : null, currentUserId);
+  // Shared by both action rows (default sticky bar and gallery mode).
+  function renderBookmarkButton() {
+    if (!canBookmark) return null;
+    return (
+      <Pressable
+        onPress={toggleFolderBookmark}
+        disabled={savingFolderBookmark}
+        hitSlop={10}
+        style={styles.iconBtn}
+        accessibilityRole="button"
+        accessibilityLabel={folderSaved ? 'Remove bookmark' : 'Bookmark'}
+        accessibilityState={{ selected: folderSaved, disabled: savingFolderBookmark }}
+        testID="collection-bookmark-button">
+        <IconSymbol
+          name={folderSaved ? 'bookmark.fill' : 'bookmark'}
+          size={20}
+          color={folderSaved ? PV2.accent : PV2.textPrimary}
+        />
+      </Pressable>
+    );
+  }
 
   const [search, setSearch] = useState('');
   // The full-width CollectionSearchBar now only mounts once this is true —
@@ -1628,9 +1661,8 @@ export default function CollectionFolderScreen() {
             The empty View still holds its slot so
             justifyContent: 'space-between' keeps the action group pinned
             right even then, rather than it re-centering/left-aligning with
-            no sibling. Bookmark stays removed from this row (per the
-            collection/item bookmark-removal pass) — saved_folders/
-            useSavedFolder/the Saved screen are untouched. */}
+            no sibling. Bookmark (renderBookmarkButton) sits last, for
+            signed-in non-owners of a public collection only. */}
         <View style={styles.metaActionsRow}>
           {showInitialLoading || tallyStatus === 'loading' ? (
             <View />
@@ -1669,6 +1701,7 @@ export default function CollectionFolderScreen() {
                 <IconSymbol name="tag" size={20} color={PV2.textPrimary} />
               </Pressable>
             ) : null}
+            {renderBookmarkButton()}
           </View>
         </View>
       </View>
@@ -2113,9 +2146,8 @@ export default function CollectionFolderScreen() {
               </GestureDetector>
             </View>
 
-            {/* Same Comment/Like/Share row as the default-grid sticky bar
-                above (renderFolderStickyBar) — see that block's own
-                comment for why Bookmark is gone. */}
+            {/* Same Comment/Like/Share(/Bookmark) row as the default-grid
+                sticky bar above (renderFolderStickyBar). */}
             <View style={styles.galleryActionsRow}>
               <Pressable onPress={() => setGalleryCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Gallery comments">
                 <IconSymbol name="message" size={20} color={PV2.textPrimary} />
@@ -2131,6 +2163,7 @@ export default function CollectionFolderScreen() {
               <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn}>
                 <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
               </Pressable>
+              {renderBookmarkButton()}
             </View>
           </>
         ) : (
@@ -2870,9 +2903,8 @@ const styles = StyleSheet.create({
   // three-action social model as the feed's own post cards, see
   // components/feed/post-card.tsx's actionsRow). Replaces the old two-side
   // left/right split that grouped like+comment on one side and
-  // bookmark+share on the other — Bookmark is gone from this row entirely
-  // (removed, not hidden; saved_folders/useSavedFolder/the Saved screen are
-  // untouched elsewhere).
+  // bookmark+share on the other. Bookmark (renderBookmarkButton) now sits
+  // last in the same evenly gapped row, for non-owners only.
   galleryActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',

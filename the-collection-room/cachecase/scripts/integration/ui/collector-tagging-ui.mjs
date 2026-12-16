@@ -352,7 +352,11 @@ async function scenario(p) {
   await p.B.screenshot(`${OUT}/09-private-B.png`);
 
 
-  // ── Checkpoint 3: the Tagged tab and tag notifications ──────────────────
+  // ── Checkpoint 3: tag notifications, and the Tagged tab ─────────────────
+  // Profile → Tagged now lists the viewer's own bookmarks (saved_cards /
+  // saved_folders), owner-only — collector-tagged content is no longer
+  // shown there (tagged-bookmarks-ui.mjs covers the bookmarks themselves).
+  // These steps check tagging keeps working and stays out of that tab.
   step('10. Setup: B tagged in more of A’s content; B saves (bookmarks) one item');
   const later = randomUUID(), gone = randomUUID(), saved = randomUUID();
   {
@@ -373,59 +377,55 @@ async function scenario(p) {
   check('(B bookmarks "Tag Test Saved" — saved content, not a tag)', !save.error, save.error);
   const savedBefore = (await admin.from('saved_cards').select('item_id, created_at').eq('user_id', B.id)).data;
 
-  step('11. B’s own Tagged tab shows A’s content B was tagged in');
+  step('11. B’s own Tagged tab shows B’s bookmark, not tagged content');
   await openTaggedTab(p.B, '/profile');
-  await eventually('item tiles: Rookie, Later, Gone', p.B, async () =>
-    (await hasLabel(p.B, 'Tag Test Rookie')) && (await hasLabel(p.B, 'Tag Test Later')) && (await hasLabel(p.B, 'Tag Test Gone')));
-  check('collection tile: Tag Test Binder', await hasLabel(p.B, 'Collection: Tag Test Binder'));
+  await eventually('bookmarked item tile: Tag Test Saved', p.B, () => hasLabel(p.B, 'Tag Test Saved'));
+  check('tagged items (Rookie, Later, Gone) are NOT shown', !(await hasLabel(p.B, 'Tag Test Rookie')) && !(await hasLabel(p.B, 'Tag Test Later')) && !(await hasLabel(p.B, 'Tag Test Gone')));
+  check('tagged collection is NOT shown', !(await hasLabel(p.B, 'Collection: Tag Test Binder')));
   check('private item B is tagged in is NOT shown', !(await hasLabel(p.B, 'Tag Test Secret')));
-  check('B’s bookmarked item is NOT shown (Tagged ≠ Saved)', !(await hasLabel(p.B, 'Tag Test Saved')));
   await p.B.screenshot(`${OUT}/11-tagged-own.png`);
 
-  step('12. Tapping a tagged tile opens the owner’s original');
-  await tapScrolled(p.B, 'label', 'Tag Test Rookie');
+  step('12. Tapping a Tagged tile opens the owner’s original');
+  await tapScrolled(p.B, 'label', 'Tag Test Saved');
   await eventually('Item Detail of A’s item, owned by A', p.B, async () =>
-    (await p.B.eval('location.pathname')) === `/item/${item}` && (await bodyHas(p.B, `@${A.username}`)));
-  const { data: rookie } = await admin.from('collection_items').select('user_id, folder_id').eq('id', item).single();
-  check('content not copied or transferred (still A’s, same collection)', rookie.user_id === A.id && rookie.folder_id === folder.id, rookie);
+    (await p.B.eval('location.pathname')) === `/item/${saved}` && (await bodyHas(p.B, `@${A.username}`)));
+  const { data: savedRow } = await admin.from('collection_items').select('user_id, folder_id').eq('id', saved).single();
+  check('content not copied or transferred (still A’s, same collection)', savedRow.user_id === A.id && savedRow.folder_id === folder.id, savedRow);
   await p.B.eval('history.back()');
   await sleep(2000);
 
-  step('13. Visitor V on B’s profile sees the same tagged content');
-  await openTaggedTab(p.V, `/user/${B.username}`);
-  await eventually('V sees Rookie, Later, Gone and the Binder', p.V, async () =>
-    (await hasLabel(p.V, 'Tag Test Rookie')) && (await hasLabel(p.V, 'Tag Test Later')) && (await hasLabel(p.V, 'Tag Test Gone')) && (await hasLabel(p.V, 'Collection: Tag Test Binder')));
-  check('V does not see the private item', !(await hasLabel(p.V, 'Tag Test Secret')));
-  await p.V.screenshot(`${OUT}/13-tagged-visitor.png`);
+  step('13. Visitor V on B’s profile: no Tagged tab (bookmarks are private)');
+  await p.V.goto(`${APP}/user/${B.username}`);
+  await p.V.waitForEl('testid', 'profile-v3-tab-posts', 30000);
+  await sleep(1500);
+  check('no Tagged pill on someone else’s profile', !(await p.V.exists('testid', 'profile-v3-tab-tagged')));
+  check('V sees none of the tagged content on B’s profile', !(await hasLabel(p.V, 'Tag Test Rookie')) && !(await hasLabel(p.V, 'Collection: Tag Test Binder')));
+  await p.V.screenshot(`${OUT}/13-visitor-no-tagged.png`);
 
-  step('14. Visibility change and deletion drop out on refresh');
+  step('14. Visibility change and deletion of tagged items');
   const hide = await A.db.from('collection_items').update({ is_public: false }).eq('id', later);
   const del = await A.db.from('collection_items').delete().eq('id', gone);
   check('(A makes "Later" private and deletes "Gone")', !hide.error && !del.error, hide.error ?? del.error);
-  await openTaggedTab(p.V, `/user/${B.username}`);
-  await eventually('V: Later and Gone gone, Rookie and Binder remain', p.V, async () =>
-    !(await hasLabel(p.V, 'Tag Test Later')) && !(await hasLabel(p.V, 'Tag Test Gone')) && (await hasLabel(p.V, 'Tag Test Rookie')) && (await hasLabel(p.V, 'Collection: Tag Test Binder')));
-  await openTaggedTab(p.B, '/profile');
-  await eventually('B (tagged, not owner) also no longer sees "Later"', p.B, async () => !(await hasLabel(p.B, 'Tag Test Later')) && (await hasLabel(p.B, 'Tag Test Rookie')));
   const { data: goneNotif } = await admin.from('notifications').select('id').eq('item_id', gone);
   check('the deleted item’s notification was removed with it', goneNotif?.length === 0, goneNotif);
 
-  step('15. Long-press Search Tagged Items searches tagged content');
+  step('15. Long-press Search Tagged Items searches the bookmarks, not tags');
+  await openTaggedTab(p.B, '/profile');
   await scrollTo(p.B, 'text', 'Tagged');
   await p.B.longPress('text', 'Tagged');
   await eventually('search sheet opens', p.B, () => p.B.exists('placeholder', 'Search tagged items'));
-  await p.B.type('placeholder', 'Search tagged items', 'Rookie');
-  await eventually('finds "Tag Test Rookie", context names A', p.B, async () => (await p.B.exists('text', 'Tag Test Rookie')) && (await bodyHas(p.B, `@${A.username}'s`)));
-  await p.B.eval(`(() => { const el = [...document.querySelectorAll('input')].filter(i => i.placeholder === 'Search tagged items').pop(); el.focus(); el.select(); })()`);
-  await p.B.send('Input.insertText', { text: 'Saved' });
-  await sleep(800);
-  check('does not find the bookmarked item', !(await p.B.exists('text', 'Tag Test Saved')));
+  await p.B.type('placeholder', 'Search tagged items', 'Saved');
+  await eventually('finds "Tag Test Saved", context names A', p.B, async () => (await p.B.exists('text', 'Tag Test Saved')) && (await bodyHas(p.B, `@${A.username}'s`)));
   await p.B.eval(`(() => { const el = [...document.querySelectorAll('input')].filter(i => i.placeholder === 'Search tagged items').pop(); el.focus(); el.select(); })()`);
   await p.B.send('Input.insertText', { text: 'Rookie' });
   await sleep(800);
+  check('does not find the tagged item', !(await p.B.exists('text', 'Tag Test Rookie')));
+  await p.B.eval(`(() => { const el = [...document.querySelectorAll('input')].filter(i => i.placeholder === 'Search tagged items').pop(); el.focus(); el.select(); })()`);
+  await p.B.send('Input.insertText', { text: 'Saved' });
+  await sleep(800);
   await p.B.screenshot(`${OUT}/15-tagged-search.png`);
-  await p.B.tap('text', 'Tag Test Rookie');
-  await eventually('result opens the item', p.B, async () => (await p.B.eval('location.pathname')) === `/item/${item}`);
+  await p.B.tap('text', 'Tag Test Saved');
+  await eventually('result opens the item', p.B, async () => (await p.B.eval('location.pathname')) === `/item/${saved}`);
 
   step('16. Notifications: text and destinations');
   await p.B.goto(`${APP}/notifications`);
@@ -447,18 +447,19 @@ async function scenario(p) {
   await tapContaining(p.B, 'tagged you in a collection.');
   await eventually('collection notification → A’s Collection Detail', p.B, async () => (await p.B.eval('location.pathname')) === `/collection/${folder.id}` && (await bodyHas(p.B, 'Tag Test Binder')));
 
-  step('17. Removing a tag removes the content from Tagged');
-  await openTaggedTab(p.B, '/profile');
-  await tapScrolled(p.B, 'label', 'Tag Test Rookie');
+  step('17. Removing your own tag still works; Tagged is unaffected');
+  await p.B.goto(`${APP}/item/${item}`);
   await p.B.waitForEl('label', 'Tag', 30000);
   await openSheet(p.B);
   await eventually('B’s row is in the sheet', p.B, () => hasLabel(p.B, 'Remove my tag'));
   await tapScrolled(p.B, 'label', 'Remove my tag');
   await eventually('tag removed', p.B, async () => !(await bodyHas(p.B, '· You')));
   await closeSheet(p.B);
-  await p.B.eval('history.back()');
-  await eventually('back on the profile, Rookie has left Tagged (refresh on focus); Binder stays', p.B, async () =>
-    (await p.B.eval('location.pathname')) === '/profile' && !(await hasLabel(p.B, 'Tag Test Rookie')) && (await hasLabel(p.B, 'Collection: Tag Test Binder')), 20000);
+  const { data: rookieTag } = await admin.from('collection_item_tags').select('item_id').eq('item_id', item).eq('tagged_user_id', B.id);
+  check('the tag row is gone', rookieTag?.length === 0, rookieTag);
+  await openTaggedTab(p.B, '/profile');
+  await eventually('Tagged still shows only the bookmark', p.B, async () =>
+    (await hasLabel(p.B, 'Tag Test Saved')) && !(await hasLabel(p.B, 'Tag Test Rookie')) && !(await hasLabel(p.B, 'Collection: Tag Test Binder')), 20000);
   await p.B.screenshot(`${OUT}/17-after-remove.png`);
 
   step('18. Saved content untouched');
@@ -487,15 +488,20 @@ async function scenario(p) {
   await p.V.goto(`${APP}/collection/${folder.id}`);
   await sleep(4000);
   check('Collection Detail: no Tag icon', !(await p.V.exists('label', 'Tag')) && (await bodyHas(p.V, 'Tag Test Binder')));
-  await openTaggedTab(p.V, `/user/${B.username}`);
-  await eventually('Tagged tab: the plain empty state, no saved items', p.V, async () => (await bodyHas(p.V, 'Nothing tagged yet')) && !(await hasLabel(p.V, 'Collection: Tag Test Binder')));
+  await openTaggedTab(p.V, '/profile');
+  await eventually('V’s own Tagged tab: the bookmark empty state (no tag tables needed)', p.V, async () => (await bodyHas(p.V, 'No tagged items yet')) && !(await hasLabel(p.V, 'Collection: Tag Test Binder')));
   await p.V.goto(`${APP}/notifications`);
   await sleep(4000);
   check('Notifications screen loads normally', !(await bodyHas(p.V, 'Couldn’t')) && !(await bodyHas(p.V, 'went wrong')));
   const notifReqs = p.V.requestUrls.filter((u) => u.includes('/rest/v1/notifications'));
   check('notifications are fetched without the new columns', notifReqs.length > 0 && notifReqs.every((u) => !u.includes('item_id') && !u.includes('folder_id')), notifReqs);
   check('no request to the tag tables except the one-per-load check', p.V.fakedUrls.every((u) => u.includes('limit=0')), p.V.fakedUrls);
-  const newErrors = p.V.errors.slice(errorsBefore).filter((e) => /tag/i.test(String(e)));
+  // React's web DOM-nesting warnings (the profile identity card nests
+  // buttons) carry a component stack that can mention "tag" props; they
+  // aren't errors about tagging.
+  const newErrors = p.V.errors
+    .slice(errorsBefore)
+    .filter((e) => /tag/i.test(String(e)) && !/cannot be a descendant of|cannot contain a nested/.test(String(e)));
   check('nothing logged as an error about tagging', newErrors.length === 0, newErrors.map((e) => String(e).split('\n')[0]));
   await p.V.screenshot(`${OUT}/10-no-migration.png`);
 
