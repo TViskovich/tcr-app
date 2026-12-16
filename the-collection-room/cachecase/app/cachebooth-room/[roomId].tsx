@@ -6,7 +6,13 @@
 // newest 50 messages and older pages on scroll, sends with a client nonce,
 // author deletion, and reporting through the shared report sheet. History is
 // refreshed on entry, whenever the room comes back into view or the app
-// returns to the foreground, and from the ⋯ menu. No Realtime or polling yet.
+// returns to the foreground, and from the ⋯ menu.
+//
+// Live updates (CR4): hooks/use-chat-room-realtime.ts listens on the
+// collector's private signal topic and asks for re-reads; content still comes
+// only from the secured RPCs. New messages scroll into view when the reader is
+// at (or near) the newest message; someone reading older messages keeps their
+// place and sees a "New messages" button instead.
 //
 // A sent message is one the server stored; that is all "Sent" means. Blocks
 // can still hide it from other members. When moderation hides or removes an
@@ -19,6 +25,8 @@ import {
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -37,10 +45,12 @@ import { CHAT } from '@/components/conversation/conversation-theme';
 import { useReportFlow } from '@/components/moderation/report-sheet';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { useChatRoomMessages } from '@/hooks/use-chat-room-messages';
+import { useChatRoomRealtime } from '@/hooks/use-chat-room-realtime';
 import { useForegroundGeneration } from '@/lib/app-foreground';
 import { useAuth } from '@/lib/auth';
 import { restrictionUntilPhrase } from '@/lib/cachebooth-room-errors';
 import { startsGroup, type RoomMessage, type RoomModeration } from '@/lib/cachebooth-room-messages';
+import { newestFromOthers } from '@/lib/cachebooth-room-sync';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
@@ -49,6 +59,9 @@ import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 // app/conversation/[id].tsx.
 const TAB_BAR_CLEARANCE = TAB_BAR_HEIGHT + 16;
 const PENDING_ROW_ID = 'pending-send';
+// Within this distance of the newest message (points), the reader counts as
+// at the bottom: new messages scroll into view.
+const NEAR_BOTTOM = 80;
 
 const formatUntil = (date: Date) =>
   date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -78,9 +91,30 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
   const author = useOwnRoomAuthor(userId);
   const chat = useChatRoomMessages(roomId, userId);
   const { initialLoad, refresh } = chat;
+  const live = useChatRoomRealtime({
+    roomId,
+    userId,
+    ready: chat.access.status === 'ready',
+    requestSync: chat.requestSync,
+  });
   const report = useReportFlow(userId);
   const listRef = useRef<FlatList<Row>>(null);
   const [draft, setDraft] = useState('');
+  // New-message indicator: shown when someone else's message arrived while
+  // the reader was away from the bottom.
+  const [nearBottom, setNearBottom] = useState(true);
+  const newestOther = newestFromOthers(chat.messages, userId);
+  const [seenNewest, setSeenNewest] = useState<string | null>(newestOther);
+  if (nearBottom && seenNewest !== newestOther) setSeenNewest(newestOther);
+  const showNewMessages = !nearBottom && newestOther !== null && newestOther !== seenNewest;
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const near = event.nativeEvent.contentOffset.y <= NEAR_BOTTOM;
+    if (near !== nearBottom) setNearBottom(near);
+  };
+  const scrollToNewest = () => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    setNearBottom(true);
+  };
 
   // First load for this account and room; later visits refresh.
   useEffect(() => {
@@ -206,7 +240,13 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
 
   function openRoomOptions() {
     Alert.alert('Room', undefined, [
-      { text: 'Refresh', onPress: () => void refresh() },
+      {
+        text: 'Refresh',
+        onPress: () => {
+          live.resume();
+          void refresh();
+        },
+      },
       { text: 'Cancel', style: 'cancel' },
     ]);
   }
@@ -245,7 +285,13 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
 
   const room = chat.access.room;
   const readOnly = room.status !== 'active';
-  const composerLine = chat.notice?.message ?? chat.historyError;
+  const liveLine =
+    live.state === 'reconnecting'
+      ? 'Reconnecting…'
+      : live.state === 'paused'
+        ? 'Live updates paused. Refresh from the ⋯ menu.'
+        : null;
+  const composerLine = chat.notice?.message ?? chat.historyError ?? liveLine;
 
   return (
     <View style={styles.container}>
@@ -289,6 +335,12 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
               />
             )}
             contentContainerStyle={styles.listContent}
+            onScroll={onScroll}
+            scrollEventThrottle={64}
+            // Inverted: index 0 is the newest message. A new one keeps the
+            // rows being read in place, and scrolls into view only when the
+            // reader is already within NEAR_BOTTOM of it.
+            maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: NEAR_BOTTOM }}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             // Inverted: the end is the top, so this loads older messages; the
@@ -303,6 +355,17 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
             }
           />
         )}
+        {showNewMessages ? (
+          <View style={styles.newMessagesWrap} pointerEvents="box-none">
+            <Pressable
+              onPress={scrollToNewest}
+              style={({ pressed }) => [styles.newMessages, pressed && styles.retryPressed]}
+              accessibilityRole="button"
+              accessibilityLabel="New messages. Scroll to the newest message.">
+              <Text style={styles.newMessagesText}>New messages ↓</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {composerLine ? <RoomComposerNotice message={composerLine} /> : null}
         {chat.mute ? (
           <RoomComposerNotice
@@ -428,6 +491,25 @@ const styles = StyleSheet.create({
   },
   retryPressed: {
     opacity: 0.6,
+  },
+  newMessagesWrap: {
+    alignItems: 'center',
+    marginTop: -40,
+    height: 40,
+    justifyContent: 'center',
+  },
+  newMessages: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: CHAT.controlBg,
+    borderWidth: 1,
+    borderColor: CHAT.controlBorder,
+  },
+  newMessagesText: {
+    color: PV2.actionPrimary,
+    fontSize: 13,
+    fontWeight: '600',
   },
   retryText: {
     color: PV2.actionPrimary,

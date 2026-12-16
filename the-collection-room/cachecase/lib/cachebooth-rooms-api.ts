@@ -222,3 +222,36 @@ export function fetchMyRoomRestrictions(roomId: string): Promise<Result<RoomRest
     };
   });
 }
+
+// ── Live updates (CR4, 20261214130000_chat_room_realtime_signals.sql) ─────
+
+// A short lease saying this collector is viewing the room, so the database
+// addresses change signals to their private topic. Refused (unavailable)
+// unless they can read the room right now. Returns the lease length and how
+// many signals about this room have been sent to this collector under it
+// (null if not reported), so missed deliveries can be detected.
+export type ChatRoomLease = { seconds: number; signals: number | null };
+
+export function watchChatRoom(roomId: string): Promise<Result<ChatRoomLease>> {
+  return attempt(async () => {
+    const { data, error } = await supabase.rpc('watch_chat_room', { p_room_id: roomId });
+    if (error) return fail(error);
+    const row = (data ?? {}) as { lease?: unknown; signals?: unknown };
+    return {
+      ok: true,
+      value: {
+        seconds: typeof row.lease === 'number' && row.lease > 0 ? row.lease : 120,
+        signals: typeof row.signals === 'number' ? row.signals : null,
+      },
+    };
+  });
+}
+
+// Best effort on leaving: an unrenewed lease lapses on its own.
+export function unwatchChatRoom(roomId: string): Promise<Result<null>> {
+  return attempt(async () => {
+    const { error } = await supabase.rpc('unwatch_chat_room', { p_room_id: roomId });
+    if (error) return fail(error);
+    return { ok: true, value: null };
+  });
+}
