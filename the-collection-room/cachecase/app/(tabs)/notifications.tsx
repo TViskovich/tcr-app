@@ -107,8 +107,9 @@ async function fetchNotifications(userId: string): Promise<NotificationItem[]> {
   // database (lib/content-tags.ts) — asking for them before would fail the
   // whole list; without it there are no tag notifications to show anyway.
   const tagColumns = (await checkTaggingAvailable()) ? ', item_id, folder_id' : '';
-  // Types of features outside this release's scope (ownership transfers)
-  // are not listed — lib/beta-features.ts; the rows themselves are kept.
+  // Types of features outside this release's scope (ownership transfers,
+  // collector tagging) are not listed — lib/beta-features.ts; the rows
+  // themselves are kept.
   const hidden = hiddenNotificationTypes();
   let query = supabase
     .from('notifications')
@@ -309,11 +310,16 @@ export default function NotificationsScreen() {
       // error === null result, regardless of how many rows it actually
       // touched — zero affected rows (e.g. another session already marked
       // everything read) is a legitimate outcome, not a failure signal.
-      const { error } = await supabase
+      // Hidden types (lib/beta-features.ts) are left as they are, so they
+      // keep their unread state for when their feature is switched on.
+      const hidden = hiddenNotificationTypes();
+      let markAll = supabase
         .from('notifications')
         .update({ read: true })
         .eq('user_id', currentUserId)
         .eq('read', false);
+      if (hidden.length) markAll = markAll.not('type', 'in', `(${hidden.join(',')})`);
+      const { error } = await markAll;
 
       if (error) {
         console.error('[Notifications] mark all read failed:', error.message, error);

@@ -25,13 +25,21 @@ export const BETA_FEATURES = {
   groupMessaging: false,
   /** Figurine as a new-item type (its details form cannot save yet). */
   figurineItems: false,
+  /**
+   * Collector tagging: tagging other collectors in your Items/Collections
+   * (the Tag sheet), the dashboard's "Times tagged" metric and tagging copy.
+   * Off: the Tag icon is the save action instead (saved_cards /
+   * saved_folders → Profile → Tagged). Tag tables, existing tags and tag
+   * notifications are untouched and keep working.
+   */
+  collectorTagging: false,
 } as const;
 
 export type BetaFeature = keyof typeof BETA_FEATURES;
 export const isEnabled = (feature: BetaFeature): boolean => BETA_FEATURES[feature];
 
 // Top-level route segments owned by each excluded feature.
-export const FEATURE_ROUTES: Record<Exclude<BetaFeature, 'figurineItems'>, string[]> = {
+export const FEATURE_ROUTES: Record<Exclude<BetaFeature, 'figurineItems' | 'collectorTagging'>, string[]> = {
   registry: ['registry', 'registry-history', 'claim-card'],
   transfers: ['transactions'],
   groupMessaging: ['group-info'],
@@ -45,9 +53,17 @@ export const TRANSFER_NOTIFICATION_TYPES = [
   'ownership_transfer_cancelled',
 ] as const;
 
-// Notification types hidden from the list and the unread badge right now.
+// Notification types that only collector tagging produces.
+export const COLLECTOR_TAG_NOTIFICATION_TYPES = ['item_tag', 'folder_tag'] as const;
+
+// Notification types hidden from the list and the unread badge right now
+// (and left untouched by Mark All Read). Hiding never deletes: the rows stay,
+// with their read state, and show again once the feature is switched on.
 export function hiddenNotificationTypes(): string[] {
-  return isEnabled('transfers') ? [] : [...TRANSFER_NOTIFICATION_TYPES];
+  return [
+    ...(isEnabled('transfers') ? [] : TRANSFER_NOTIFICATION_TYPES),
+    ...(isEnabled('collectorTagging') ? [] : COLLECTOR_TAG_NOTIFICATION_TYPES),
+  ];
 }
 
 // Is this path (from a deep link or URL, with or without scheme/host,

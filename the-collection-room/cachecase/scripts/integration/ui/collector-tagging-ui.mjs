@@ -17,6 +17,16 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { BETA_FEATURES } from '../../../lib/beta-features.ts';
+
+// Collector tagging's actions are switched off (the Tag icon saves content to
+// Profile → Tagged instead — tagged-bookmarks-ui.mjs). This suite drives the
+// tagging actions; it runs again once the flag is switched on. The tagging
+// backend stays covered by supabase/tests/database/collector_tagging.test.sql.
+if (!BETA_FEATURES.collectorTagging) {
+  console.log('SKIPPED: collector tagging is switched off (lib/beta-features.ts collectorTagging = false).');
+  process.exit(0);
+}
 
 const FIXTURE_TAG = 'collector-tagging-it';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';

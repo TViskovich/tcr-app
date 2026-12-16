@@ -43,7 +43,7 @@ type Props = {
 
 // Profile V2's "Tagged" tab: the Items and Collections you've bookmarked
 // (saved_cards / saved_folders via hooks/use-saved.ts's useSavedAll — the
-// Bookmark buttons on Item Detail and Collection Detail). The label stays
+// Tag icon on Item Detail and Collection Detail). The label stays
 // "Tagged"; only the data source changed. Collector tagging
 // (hooks/use-tagged-content.ts) still exists — tags, notifications — but is
 // no longer listed here. Owner-only. Tiles open the original owner's Item /
@@ -101,7 +101,7 @@ export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsCha
           <>
             <Text style={styles.emptyTitle}>No tagged items yet</Text>
             <Text style={styles.emptyBody}>
-              Tap the bookmark on another collector’s item or collection to save it here. Only you can see what you’ve
+              Tap the tag on another collector’s item or collection to save it here. Only you can see what you’ve
               saved.
             </Text>
           </>

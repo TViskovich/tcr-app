@@ -4,10 +4,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { BETA_FEATURES, FEATURE_ROUTES, hiddenNotificationTypes, isExcludedPath, TRANSFER_NOTIFICATION_TYPES } from './beta-features.ts';
+import {
+  BETA_FEATURES,
+  COLLECTOR_TAG_NOTIFICATION_TYPES,
+  FEATURE_ROUTES,
+  hiddenNotificationTypes,
+  isExcludedPath,
+  TRANSFER_NOTIFICATION_TYPES,
+} from './beta-features.ts';
 
-test('first-submission scope: Registry, Transfers, Group Messaging and Figurine creation are off', () => {
-  assert.deepEqual(BETA_FEATURES, { registry: false, transfers: false, groupMessaging: false, figurineItems: false });
+test('first-submission scope: Registry, Transfers, Group Messaging, Figurine creation and collector tagging are off', () => {
+  assert.deepEqual(BETA_FEATURES, {
+    registry: false,
+    transfers: false,
+    groupMessaging: false,
+    figurineItems: false,
+    collectorTagging: false,
+  });
 });
 
 test('every route of an excluded feature is refused, in every link form', () => {
@@ -44,6 +57,13 @@ test('a malformed escape is refused rather than guessed', () => {
   assert.equal(isExcludedPath('/%E0%A4%A/abc'), true);
 });
 
-test('transfer notifications are hidden while transfers are out of scope', () => {
-  assert.deepEqual(hiddenNotificationTypes(), [...TRANSFER_NOTIFICATION_TYPES]);
+test('transfer and collector-tag notifications are hidden while those features are off', () => {
+  assert.deepEqual(hiddenNotificationTypes(), [...TRANSFER_NOTIFICATION_TYPES, ...COLLECTOR_TAG_NOTIFICATION_TYPES]);
+});
+
+test('every other notification type stays visible', () => {
+  const hidden = hiddenNotificationTypes();
+  for (const type of ['follow', 'like', 'comment', 'message', 'grail_rating', 'item_like', 'item_comment', 'folder_like', 'folder_comment']) {
+    assert.equal(hidden.includes(type), false, type);
+  }
 });

@@ -78,8 +78,11 @@ const MAPPING = {
   'circle': 'radio-button-unchecked',
   'person.badge.plus': 'person-add',
   'pencil': 'edit',
-  // Collector tagging: the Tag action on Item / Collection Detail.
-  'tag': 'local-offer',
+  // The Tag action on Item / Collection Detail (saves to Profile → Tagged;
+  // also the collector Tag sheet while that feature is switched on).
+  // Outline = not saved, filled = saved — same distinction off iOS.
+  'tag': 'sell',
+  'tag.fill': 'local-offer',
   // Legal & Policies (Dashboard row and app/account/legal.tsx).
   'doc.text': 'description',
   'lock.fill': 'lock',

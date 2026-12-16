@@ -30,18 +30,16 @@ type Props = {
   likeInFlight: boolean;
   onPressLike: () => void;
   onPressShare: () => void;
-  // Collector tagging (components/tagging/collector-tag-sheet.tsx). Omitted
-  // where tagging isn't available (database without the migration): no
-  // button at all, the row is exactly as before.
+  // The Tag icon, last in the row. For a signed-in viewer who doesn't own
+  // the item it saves / unsaves the item (saved_cards via hooks/use-saved.ts
+  // useSavedCard) — saved items appear in Profile → Tagged. While collector
+  // tagging is switched on (lib/beta-features.ts collectorTagging) an owner
+  // gets the collector Tag sheet from it instead. Omitted = no button at all.
   onPressTag?: () => void;
-  // Bookmark (saved_cards via hooks/use-saved.ts's useSavedCard) — saves
-  // the item to your Profile → Tagged tab. Passed only for a signed-in
-  // viewer who doesn't own the item; omitted (the owner, or signed out) =
-  // no button at all. Filled + PV2.accent when saved, as before the
-  // bookmark-removal pass.
-  onPressBookmark?: () => void;
-  isSaved?: boolean;
-  savingBookmark?: boolean;
+  // Filled + PV2.accent when on (the item is saved); outline otherwise.
+  tagSelected?: boolean;
+  // A save/unsave is in flight: the button ignores taps until it settles.
+  tagBusy?: boolean;
 };
 
 // One row now: CacheCase ID on the left, Comment/Like/Share grouped on the
@@ -59,9 +57,8 @@ export function ItemActionBar({
   onPressLike,
   onPressShare,
   onPressTag,
-  onPressBookmark,
-  isSaved = false,
-  savingBookmark = false,
+  tagSelected = false,
+  tagBusy = false,
 }: Props) {
   return (
     <View style={styles.row}>
@@ -118,28 +115,13 @@ export function ItemActionBar({
           <TouchableOpacity
             style={styles.iconBtn}
             onPress={onPressTag}
+            disabled={tagBusy}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="Tag">
-            <IconSymbol name="tag" size={20} color={PV2.textPrimary} />
-          </TouchableOpacity>
-        ) : null}
-
-        {onPressBookmark ? (
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={onPressBookmark}
-            disabled={savingBookmark}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={isSaved ? 'Remove bookmark' : 'Bookmark'}
-            accessibilityState={{ selected: isSaved, disabled: savingBookmark }}
-            testID="item-bookmark-button">
-            <IconSymbol
-              name={isSaved ? 'bookmark.fill' : 'bookmark'}
-              size={20}
-              color={isSaved ? PV2.accent : PV2.textPrimary}
-            />
+            accessibilityLabel={tagSelected ? 'Remove tag' : 'Tag'}
+            accessibilityState={{ selected: tagSelected, disabled: tagBusy }}
+            testID="item-tag-button">
+            <IconSymbol name={tagSelected ? 'tag.fill' : 'tag'} size={20} color={tagSelected ? PV2.accent : PV2.textPrimary} />
           </TouchableOpacity>
         ) : null}
       </View>

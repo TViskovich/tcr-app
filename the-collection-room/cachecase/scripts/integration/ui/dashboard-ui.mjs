@@ -21,6 +21,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { BETA_FEATURES } from '../../../lib/beta-features.ts';
 
 const FIXTURE_TAG = 'dashboard-it';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -255,10 +256,14 @@ async function scenario(p) {
   check('footnote explains what a view is', await bodyHas(p.A, 'at most once per collector every 30 minutes'));
 
   step('4. Analytics: engagement (from other collectors only)');
-  const expected = { Followers: 1, Following: 0, 'Post likes': 1, 'Post comments': 1, 'Item likes': 1, 'Item comments': 1, 'Collection likes': 1, 'Collection comments': 1, 'Times tagged': 1 };
+  const expected = { Followers: 1, Following: 0, 'Post likes': 1, 'Post comments': 1, 'Item likes': 1, 'Item comments': 1, 'Collection likes': 1, 'Collection comments': 1 };
+  // "Times tagged" only while collector tagging is switched on
+  // (lib/beta-features.ts collectorTagging); hidden otherwise.
+  if (BETA_FEATURES.collectorTagging) expected['Times tagged'] = 1;
   for (const [label, n] of Object.entries(expected)) {
     await eventually(`${label}: ${n}`, p.A, () => hasLabel(p.A, `${label}: ${n}`), 8000);
   }
+  if (!BETA_FEATURES.collectorTagging) check('no "Times tagged" metric (collector tagging off)', !(await bodyHas(p.A, 'Times tagged')));
   check('untracked metrics are named as not recorded', await bodyHas(p.A, 'Profile views, Top 9 / Grails impressions and link clicks aren’t recorded yet'));
 
   step('5. Beta scope: no Transfers or Registry anywhere on the Dashboard');

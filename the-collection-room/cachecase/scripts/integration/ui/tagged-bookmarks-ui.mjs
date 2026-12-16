@@ -1,9 +1,11 @@
-// Profile → Tagged as private bookmarks — UI test of the real app screens
-// (web build) against the LOCAL Supabase stack. The Bookmark action on Item
-// Detail and Collection Detail (saved_cards / saved_folders through
-// hooks/use-saved.ts), the owner-only Tagged tab that lists those bookmarks
-// with the existing grid and Search Tagged Items, and that collector-tagged
-// content is no longer listed there. Driven as a bookmarking collector (B),
+// Profile → Tagged as private saved content — UI test of the real app
+// screens (web build) against the LOCAL Supabase stack. The Tag icon on Item
+// Detail and Collection Detail is the save action (saved_cards /
+// saved_folders through hooks/use-saved.ts; outline = not saved, filled =
+// saved; no bookmark icon anywhere), the owner-only Tagged tab lists what was
+// saved with the existing grid and Search Tagged Items, and the old
+// collector-tagging actions are switched off (lib/beta-features.ts
+// collectorTagging) while existing tags and tag notifications keep working. Driven as a bookmarking collector (B),
 // the content owner (A) and a visitor (V) in isolated browser contexts. All
 // reads and writes go through the app's own signed-in client (RLS applies);
 // the service role only creates/deletes fixture accounts and checks rows.
@@ -131,6 +133,21 @@ const rect = (page, label) =>
 // Present anywhere in the page and laid out (tiles can sit below the fold).
 const hasLabel = (page, label) =>
   page.eval(`[...document.querySelectorAll('[aria-label]')].some(e => e.getAttribute('aria-label') === ${JSON.stringify(label)} && e.getBoundingClientRect().width > 0)`);
+// The Tag icon's glyph (web renders IconSymbol with MaterialIcons):
+// outline 'sell' = not saved, filled 'local-offer' = saved. react-native-web
+// doesn't emit aria-selected from accessibilityState, so the glyph is the
+// web-observable saved state (iOS/Android read accessibilityState natively).
+const GLYPH = { outline: 61531, filled: 58702, bookmark: [59494, 59495] };
+const tagGlyph = (page) =>
+  page.eval(`(() => { const e = [...document.querySelectorAll('[aria-label="Tag"],[aria-label="Remove tag"]')].filter(e => e.getBoundingClientRect().width > 0).pop(); const t = e?.textContent ?? ''; return t ? t.codePointAt(0) : null; })()`);
+const tagSelected = async (page) => {
+  const g = await tagGlyph(page);
+  return g === GLYPH.filled ? 'true' : g === GLYPH.outline ? 'false' : `unknown glyph ${g}`;
+};
+// No bookmark control or bookmark glyph anywhere visible (item/collection
+// titles may contain the word, so labels are matched exactly).
+const noBookmarkControl = (page) =>
+  page.eval(`![...document.querySelectorAll('*')].some(e => e.getBoundingClientRect().width > 0 && ((/^(remove )?bookmark$/i.test(e.getAttribute('aria-label') ?? '')) || (e.children.length === 0 && ${JSON.stringify(GLYPH.bookmark)}.includes(e.textContent.codePointAt(0)))))`);
 const hasTaggedPill = (page) =>
   page.eval(`[...document.querySelectorAll('[data-testid="profile-v3-tab-tagged"]')].some(e => e.getBoundingClientRect().width > 0)`);
 const visiblePills = (page) =>
@@ -204,48 +221,65 @@ async function scenario(p) {
   check('collector-tagged collection is NOT listed', !(await hasLabel(p.B, 'Collection: Bookmark Binder')));
   await p.B.screenshot(`${OUT}/01-tagged-empty.png`);
 
-  step('2. Bookmark another collector’s item (Item Detail)');
+  step('2. Save another collector’s item with the Tag icon (Item Detail)');
   await p.B.goto(`${APP}/item/${saveItem}`);
   await p.B.waitForEl('label', 'Share', 30000);
-  await eventually('Bookmark button present for a non-owner', p.B, () => hasLabel(p.B, 'Bookmark'));
+  await eventually('Tag icon present for a non-owner', p.B, () => hasLabel(p.B, 'Tag'));
+  const order = await p.B.eval(`['Comment', 'Like', 'Share', 'Tag'].map(l => { const e = [...document.querySelectorAll('[aria-label="' + l + '"]')].filter(e => e.getBoundingClientRect().width > 0).pop(); return e ? Math.round(e.getBoundingClientRect().x) : null; })`);
+  check('order is Comment → Like → Share → Tag', order.every((x) => x !== null) && order.every((x, i) => i === 0 || x > order[i - 1]), order);
   const share = await rect(p.B, 'Share');
-  const bm = await rect(p.B, 'Bookmark');
-  check('Bookmark sits after Share in the same row, same 36×36 size', bm && share && bm.x > share.x && Math.abs(bm.y - share.y) < 1 && bm.w === share.w && bm.h === share.h, { share, bm });
+  const bm = await rect(p.B, 'Tag');
+  check('Tag sits in the same row as Share, same 36×36 size', bm && share && Math.abs(bm.y - share.y) < 1 && bm.w === share.w && bm.h === share.h, { share, bm });
+  check('outline glyph before saving', (await tagSelected(p.B)) === 'false', await tagSelected(p.B));
+  check('no bookmark control on Item Detail', await noBookmarkControl(p.B));
   await p.B.screenshot(`${OUT}/02a-item-unsaved.png`);
-  await p.B.tap('label', 'Bookmark');
-  await eventually('button flips to “Remove bookmark”', p.B, () => hasLabel(p.B, 'Remove bookmark'));
+  await p.B.tap('label', 'Tag');
+  await eventually('Tag turns on (“Remove tag”, filled glyph)', p.B, async () => (await hasLabel(p.B, 'Remove tag')) && (await tagSelected(p.B)) === 'true');
   await eventuallyDb('saved_cards row written for B (B’s own client, RLS)', async () => {
     const { data } = await admin.from('saved_cards').select('item_id').eq('user_id', B.id).eq('item_id', saveItem);
     return data?.length === 1 || data;
   });
   await p.B.screenshot(`${OUT}/02b-item-saved.png`);
   await p.B.goto(`${APP}/item/${saveItem}`);
-  await eventually('saved state survives a reload', p.B, () => hasLabel(p.B, 'Remove bookmark'), 30000);
+  await eventually('saved state survives a reload', p.B, () => hasLabel(p.B, 'Remove tag'), 30000);
 
-  step('3. Bookmark another collector’s collection (Collection Detail)');
+  step('3. Save another collector’s collection with the Tag icon (Collection Detail)');
   await p.B.goto(`${APP}/collection/${folder}`);
-  await eventually('Bookmark button present on the collection', p.B, () => hasLabel(p.B, 'Bookmark'), 30000);
-  await p.B.tap('label', 'Bookmark');
-  await eventually('collection button flips to “Remove bookmark”', p.B, () => hasLabel(p.B, 'Remove bookmark'));
+  await eventually('Tag icon present on the collection', p.B, () => hasLabel(p.B, 'Tag'), 30000);
+  check('no bookmark control on Collection Detail', await noBookmarkControl(p.B));
+  await p.B.tap('label', 'Tag');
+  await eventually('collection Tag turns on (“Remove tag”, filled glyph)', p.B, async () => (await hasLabel(p.B, 'Remove tag')) && (await tagSelected(p.B)) === 'true');
   await eventuallyDb('saved_folders row written for B', async () => {
     const { data } = await admin.from('saved_folders').select('folder_id').eq('user_id', B.id).eq('folder_id', folder);
     return data?.length === 1 || data;
   });
   await p.B.screenshot(`${OUT}/03-collection-saved.png`);
+  await p.B.tap('label', 'Remove tag');
+  await eventually('collection unsave: Tag back to outline', p.B, async () => (await hasLabel(p.B, 'Tag')) && (await tagSelected(p.B)) === 'false');
+  await eventuallyDb('saved_folders row removed', async () => {
+    const { data } = await admin.from('saved_folders').select('folder_id').eq('user_id', B.id).eq('folder_id', folder);
+    return data?.length === 0 || data;
+  });
+  await p.B.tap('label', 'Tag');
+  await eventually('collection saved again (filled)', p.B, async () => (await hasLabel(p.B, 'Remove tag')) && (await tagSelected(p.B)) === 'true');
+  await eventuallyDb('saved_folders row back', async () => {
+    const { data } = await admin.from('saved_folders').select('folder_id').eq('user_id', B.id).eq('folder_id', folder);
+    return data?.length === 1 || data;
+  });
 
-  step('4. Owners are never offered a bookmark on their own content');
+  step('4. Owners get no Tag icon on their own content (collector tagging off)');
   await p.A.goto(`${APP}/item/${saveItem}`);
   await p.A.waitForEl('label', 'Share', 30000);
   await sleep(1500);
-  check('A (owner): no Bookmark on own item', !(await hasLabel(p.A, 'Bookmark')) && !(await hasLabel(p.A, 'Remove bookmark')));
+  check('A (owner): no Tag on own item', !(await hasLabel(p.A, 'Tag')) && !(await hasLabel(p.A, 'Remove tag')));
   await p.A.goto(`${APP}/collection/${folder}`);
   await p.A.waitForEl('label', 'Share', 30000).catch(() => {});
   await sleep(1500);
-  check('A (owner): no Bookmark on own collection', !(await hasLabel(p.A, 'Bookmark')) && !(await hasLabel(p.A, 'Remove bookmark')));
+  check('A (owner): no Tag on own collection', !(await hasLabel(p.A, 'Tag')) && !(await hasLabel(p.A, 'Remove tag')));
   await p.B.goto(`${APP}/item/${bItem}`);
   await p.B.waitForEl('label', 'Share', 30000);
   await sleep(1500);
-  check('B (owner): no Bookmark on own item', !(await hasLabel(p.B, 'Bookmark')) && !(await hasLabel(p.B, 'Remove bookmark')));
+  check('B (owner): no Tag on own item', !(await hasLabel(p.B, 'Tag')) && !(await hasLabel(p.B, 'Remove tag')));
 
   step('5. Own Tagged tab lists the bookmarks, not collector tags');
   await openTaggedTab(p.B);
@@ -275,9 +309,9 @@ async function scenario(p) {
   await tapScrolled(p.B, 'label', 'Bookmark Rookie');
   await eventually('tile opens A’s Item Detail', p.B, async () =>
     (await p.B.eval('location.pathname')) === `/item/${saveItem}` && (await bodyHas(p.B, `@${A.username}`)), 30000);
-  await eventually('shown as saved', p.B, () => hasLabel(p.B, 'Remove bookmark'));
-  await p.B.tap('label', 'Remove bookmark');
-  await eventually('button back to “Bookmark”', p.B, () => hasLabel(p.B, 'Bookmark'));
+  await eventually('shown as saved', p.B, () => hasLabel(p.B, 'Remove tag'));
+  await p.B.tap('label', 'Remove tag');
+  await eventually('Tag back to outline (“Tag”, outline glyph)', p.B, async () => (await hasLabel(p.B, 'Tag')) && (await tagSelected(p.B)) === 'false');
   await eventuallyDb('saved_cards row removed', async () => {
     const { data } = await admin.from('saved_cards').select('item_id').eq('user_id', B.id).eq('item_id', saveItem);
     return data?.length === 0 || data;
@@ -306,17 +340,42 @@ async function scenario(p) {
   await openProfile(p.B, `/user/${A.username}`);
   check('A’s profile from B: no Tagged pill, Posts shown', !(await hasTaggedPill(p.B)) && (await visiblePills(p.B)).length === 3);
 
-  step('10. Collector tagging still works and still notifies');
-  const { data: notifs } = await admin.from('notifications').select('type').eq('user_id', B.id).in('type', ['item_tag', 'folder_tag']);
-  check('B has the item_tag and folder_tag notifications', notifs?.length === 2, notifs);
+  step('10. Old collector-tagging actions are off; tags and their notifications are kept but hidden');
+  // Same two calls the app's useFollow makes: the follow, then its notification.
+  const fol = await A.db.from('follows').insert({ follower_id: A.id, following_id: B.id });
+  const folNotif = fol.error ? fol : await A.db.rpc('create_or_refresh_follow_notification', { p_followed_user_id: B.id });
+  const { data: followRows } = await admin.from('notifications').select('id').eq('user_id', B.id).eq('type', 'follow');
+  check('(A follows B — a non-tag notification exists)', !fol.error && !folNotif.error && followRows?.length === 1, fol.error ?? folNotif.error ?? followRows);
+  const { data: notifs } = await admin.from('notifications').select('type, read').eq('user_id', B.id).in('type', ['item_tag', 'folder_tag']);
+  check('B’s item_tag and folder_tag notifications still exist, unread', notifs?.length === 2 && notifs.every((n) => n.read === false), notifs);
   await p.B.goto(`${APP}/notifications`);
-  await eventually('notification rows render', p.B, async () =>
-    (await bodyHas(p.B, `${A.name} tagged you in an item.`)) && (await bodyHas(p.B, `${A.name} tagged you in a collection.`)), 20000);
+  await eventually('other notification types still listed (follow)', p.B, () => bodyHas(p.B, `${A.name} started following you.`), 20000);
+  check('tag notifications are not listed', !(await bodyHas(p.B, 'tagged you in')));
+  await p.B.screenshot(`${OUT}/10-notifications.png`);
+  await p.B.tap('text', 'Mark all read');
+  await eventuallyDb('Mark all read: follow read, hidden tag notifications left unread', async () => {
+    const { data } = await admin.from('notifications').select('type, read').eq('user_id', B.id);
+    const tags = (data ?? []).filter((n) => n.type === 'item_tag' || n.type === 'folder_tag');
+    const follow = (data ?? []).find((n) => n.type === 'follow');
+    return (tags.length === 2 && tags.every((n) => !n.read) && follow?.read === true) || data;
+  });
+  await p.A.goto(`${APP}/item/${tagItem}`);
+  await p.A.waitForEl('label', 'Share', 30000);
+  await sleep(1500);
+  check('owner A: no collector Tag action on the item', !(await hasLabel(p.A, 'Tag')));
   await p.B.goto(`${APP}/item/${tagItem}`);
   await p.B.waitForEl('label', 'Share', 30000);
-  await eventually('Tag action still on Item Detail', p.B, () => hasLabel(p.B, 'Tag'));
+  await eventually('tagged collector B: the Tag icon is the save action', p.B, () => hasLabel(p.B, 'Tag'));
+  await p.B.tap('label', 'Tag');
+  await eventually('…it saves (no collector Tag sheet opens)', p.B, () => hasLabel(p.B, 'Remove tag'));
+  check('no Tag Collectors sheet', !(await bodyHas(p.B, 'Tag Collectors')) && !(await bodyHas(p.B, 'tagged yet')));
+  await p.B.tap('label', 'Remove tag');
+  await eventually('…and unsaves', p.B, () => hasLabel(p.B, 'Tag'));
+  await p.B.goto(`${APP}/dashboard`);
+  await sleep(4000);
+  check('dashboard: no “Times tagged” metric or tagging copy', !(await bodyHas(p.B, 'Times tagged')) && !(await bodyHas(p.B, 'When you’re tagged')));
   const tagRows = await B.db.from('collection_item_tags').select('item_id').eq('tagged_user_id', B.id);
-  check('B can still read the tag row', !tagRows.error && tagRows.data.length === 1, tagRows);
+  check('existing tag rows are untouched and readable', !tagRows.error && tagRows.data.length === 1, tagRows);
 
   step('11. A visitor’s own Tagged tab');
   await openTaggedTab(p.V);

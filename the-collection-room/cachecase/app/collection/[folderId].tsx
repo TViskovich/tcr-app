@@ -58,6 +58,7 @@ import {
 } from '@/hooks/use-collection';
 import { useFolderLikes } from '@/hooks/use-folder-likes';
 import { useSavedFolder } from '@/hooks/use-saved';
+import { tagIconAction } from '@/lib/tag-icon-action';
 import { useCollectionItemSearch } from '@/hooks/use-item-search';
 import {
   invalidateFolderCoversForItemChange,
@@ -443,37 +444,56 @@ export default function CollectionFolderScreen() {
   const taggingAvailable = useTaggingAvailable();
   const [tagSheetVisible, setTagSheetVisible] = useState(false);
   const isPrivate = folder !== null && !folder.is_public && !isOwner;
-  // Bookmark (saved_folders) — saves another collector's collection to your
-  // Profile → Tagged tab. Signed-in non-owners only, and only for a public
-  // collection (the Tagged tab, via useSavedAll, lists public collections
-  // only, so a bookmark on anything else would never show up). null keeps
-  // the hook idle (no query) everywhere else.
-  const canBookmark = !!currentUserId && !!folder && !isOwner && folder.is_public;
+  // The Tag icon (lib/tag-icon-action.ts): for a signed-in non-owner of a
+  // public collection it always saves it (saved_folders) to their Profile →
+  // Tagged (which lists public collections only); for the owner it opens the
+  // collector Tag sheet only while that feature is on. null keeps the save
+  // hook idle (no query) whenever it isn't 'save'.
+  const tagAction = tagIconAction({
+    signedIn: !!currentUserId,
+    isOwner,
+    saveable: !!folder && folder.is_public,
+    collectorTaggingAvailable: taggingAvailable,
+  });
+  const canSave = tagAction === 'save';
   const {
     isSaved: folderSaved,
-    saving: savingFolderBookmark,
-    toggle: toggleFolderBookmark,
-  } = useSavedFolder(canBookmark ? folder.id : null, currentUserId);
-  // Shared by both action rows (default sticky bar and gallery mode).
-  function renderBookmarkButton() {
-    if (!canBookmark) return null;
-    return (
-      <Pressable
-        onPress={toggleFolderBookmark}
-        disabled={savingFolderBookmark}
-        hitSlop={10}
-        style={styles.iconBtn}
-        accessibilityRole="button"
-        accessibilityLabel={folderSaved ? 'Remove bookmark' : 'Bookmark'}
-        accessibilityState={{ selected: folderSaved, disabled: savingFolderBookmark }}
-        testID="collection-bookmark-button">
-        <IconSymbol
-          name={folderSaved ? 'bookmark.fill' : 'bookmark'}
-          size={20}
-          color={folderSaved ? PV2.accent : PV2.textPrimary}
-        />
-      </Pressable>
-    );
+    saving: savingFolderSave,
+    toggle: toggleFolderSave,
+  } = useSavedFolder(canSave && folder ? folder.id : null, currentUserId);
+  // The Tag icon, last in both action rows (default sticky bar and gallery
+  // mode) — one icon, one action (tagAction above). 'save': outline when
+  // not saved, filled + accent when saved. 'collectorTags': the owner's
+  // collector Tag sheet. null: no icon.
+  function renderTagButton() {
+    if (canSave) {
+      return (
+        <Pressable
+          onPress={toggleFolderSave}
+          disabled={savingFolderSave}
+          hitSlop={10}
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel={folderSaved ? 'Remove tag' : 'Tag'}
+          accessibilityState={{ selected: folderSaved, disabled: savingFolderSave }}
+          testID="collection-tag-button">
+          <IconSymbol name={folderSaved ? 'tag.fill' : 'tag'} size={20} color={folderSaved ? PV2.accent : PV2.textPrimary} />
+        </Pressable>
+      );
+    }
+    if (tagAction === 'collectorTags') {
+      return (
+        <Pressable
+          onPress={() => setTagSheetVisible(true)}
+          hitSlop={10}
+          style={styles.iconBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Tag">
+          <IconSymbol name="tag" size={20} color={PV2.textPrimary} />
+        </Pressable>
+      );
+    }
+    return null;
   }
 
   const [search, setSearch] = useState('');
@@ -1661,8 +1681,8 @@ export default function CollectionFolderScreen() {
             The empty View still holds its slot so
             justifyContent: 'space-between' keeps the action group pinned
             right even then, rather than it re-centering/left-aligning with
-            no sibling. Bookmark (renderBookmarkButton) sits last, for
-            signed-in non-owners of a public collection only. */}
+            no sibling. Tag (renderTagButton) sits last: save for
+            signed-in non-owners of a public collection. */}
         <View style={styles.metaActionsRow}>
           {showInitialLoading || tallyStatus === 'loading' ? (
             <View />
@@ -1690,18 +1710,7 @@ export default function CollectionFolderScreen() {
             <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn}>
               <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
             </Pressable>
-            {/* Collector tagging — only where the database has it. */}
-            {taggingAvailable ? (
-              <Pressable
-                onPress={() => setTagSheetVisible(true)}
-                hitSlop={10}
-                style={styles.iconBtn}
-                accessibilityRole="button"
-                accessibilityLabel="Tag">
-                <IconSymbol name="tag" size={20} color={PV2.textPrimary} />
-              </Pressable>
-            ) : null}
-            {renderBookmarkButton()}
+            {renderTagButton()}
           </View>
         </View>
       </View>
@@ -2146,7 +2155,7 @@ export default function CollectionFolderScreen() {
               </GestureDetector>
             </View>
 
-            {/* Same Comment/Like/Share(/Bookmark) row as the default-grid
+            {/* Same Comment/Like/Share(/Tag) row as the default-grid
                 sticky bar above (renderFolderStickyBar). */}
             <View style={styles.galleryActionsRow}>
               <Pressable onPress={() => setGalleryCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Gallery comments">
@@ -2163,7 +2172,7 @@ export default function CollectionFolderScreen() {
               <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn}>
                 <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
               </Pressable>
-              {renderBookmarkButton()}
+              {renderTagButton()}
             </View>
           </>
         ) : (
@@ -2903,8 +2912,8 @@ const styles = StyleSheet.create({
   // three-action social model as the feed's own post cards, see
   // components/feed/post-card.tsx's actionsRow). Replaces the old two-side
   // left/right split that grouped like+comment on one side and
-  // bookmark+share on the other. Bookmark (renderBookmarkButton) now sits
-  // last in the same evenly gapped row, for non-owners only.
+  // bookmark+share on the other. Tag (renderTagButton) sits last in the
+  // same evenly gapped row.
   galleryActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',

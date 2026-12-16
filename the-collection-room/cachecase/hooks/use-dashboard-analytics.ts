@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { isEnabled } from '@/lib/beta-features';
 import { checkTaggingAvailable } from '@/lib/content-tags';
 import { ITEM_TYPE_LABEL } from '@/lib/dm-attachments';
 import { supabase } from '@/lib/supabase';
@@ -137,7 +138,9 @@ async function loadEngagement(userId: string, signal: AbortSignal): Promise<Enga
       .neq('user_id', userId)
       .abortSignal(signal);
 
-  const tagging = await checkTaggingAvailable();
+  // "Times tagged" only while collector tagging is switched on
+  // (lib/beta-features.ts); null hides the metric.
+  const tagging = isEnabled('collectorTagging') && (await checkTaggingAvailable());
   const [postLikes, postComments, itemLikes, itemComments, collectionLikes, collectionComments, itemTags, folderTags] =
     await Promise.all([
       onPosts('likes'),

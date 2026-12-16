@@ -49,6 +49,7 @@ import { useItemImages } from '@/hooks/use-item-images';
 import { invalidateFolderCoversForItemChange } from '@/hooks/use-signed-folder-covers';
 import { useItemLikes } from '@/hooks/use-item-likes';
 import { useSavedCard } from '@/hooks/use-saved';
+import { tagIconAction } from '@/lib/tag-icon-action';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useRegisteredCardForItem } from '@/hooks/use-registered-card';
 import { BETA_FEATURES } from '@/lib/beta-features';
@@ -718,19 +719,26 @@ export default function ItemDetailScreen() {
       ownerUsername: ownerProfile?.username ?? null,
     });
   }
-  // Collector tagging — Tag action only where the database has it.
+  // Collector tagging (the Tag sheet) — only while the feature is switched
+  // on (lib/beta-features.ts collectorTagging) and the database has it.
   const taggingAvailable = useTaggingAvailable();
   const [tagSheetVisible, setTagSheetVisible] = useState(false);
-  // Bookmark (saved_cards) — saves another collector's item to your Profile
-  // → Tagged tab. Only once the item has loaded and only for a signed-in
-  // non-owner: null keeps the hook idle (no query) for the owner, so an
-  // owner is never offered a control to bookmark their own item.
-  const canBookmark = !!currentUserId && !!item && !isOwner;
+  // The Tag icon (lib/tag-icon-action.ts): for a signed-in non-owner it
+  // always saves the item (saved_cards) to their Profile → Tagged; for the
+  // owner it opens the collector Tag sheet only while that feature is on.
+  // null keeps the save hook idle (no query) whenever it isn't 'save'.
+  const tagAction = tagIconAction({
+    signedIn: !!currentUserId,
+    isOwner,
+    saveable: !!item,
+    collectorTaggingAvailable: taggingAvailable,
+  });
+  const canSave = tagAction === 'save';
   const {
     isSaved: itemSaved,
-    saving: savingItemBookmark,
-    toggle: toggleItemBookmark,
-  } = useSavedCard(canBookmark ? item.id : null, currentUserId);
+    saving: savingItemSave,
+    toggle: toggleItemSave,
+  } = useSavedCard(canSave && item ? item.id : null, currentUserId);
   // Sender Transferred-Out Item Lifecycle — a top-level derived flag, not
   // a separate query: collection_status already comes back on the same
   // row this screen fetches by id. Used both to gate the header Edit
@@ -2008,8 +2016,8 @@ export default function ItemDetailScreen() {
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* Non-owner viewers get the Report "..." as their header-right
-          control. Bookmark lives in ItemActionBar (below), after
-          Share/Tag, for non-owners only. */}
+          control. Saving is the Tag icon in ItemActionBar (below), last
+          after Share, for non-owners only. */}
       <ItemDetailHeaderBar
         insetsTop={insets.top}
         title={headerTitle}
@@ -2549,10 +2557,15 @@ export default function ItemDetailScreen() {
                 likeInFlight={itemLikeInFlight}
                 onPressLike={toggleItemLike}
                 onPressShare={() => setShareSheetVisible(true)}
-                onPressTag={taggingAvailable ? () => setTagSheetVisible(true) : undefined}
-                onPressBookmark={canBookmark ? toggleItemBookmark : undefined}
-                isSaved={itemSaved}
-                savingBookmark={savingItemBookmark}
+                onPressTag={
+                  tagAction === 'save'
+                    ? toggleItemSave
+                    : tagAction === 'collectorTags'
+                      ? () => setTagSheetVisible(true)
+                      : undefined
+                }
+                tagSelected={canSave && itemSaved}
+                tagBusy={canSave && savingItemSave}
               />
 
               <ItemIdentity title={identity.title} subtitleLines={identity.subtitleLines} />
