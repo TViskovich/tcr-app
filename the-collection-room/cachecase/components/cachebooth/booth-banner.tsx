@@ -52,6 +52,8 @@ type BannerProps = {
   width: number;
   expanded: boolean;
   onToggle: () => void;
+  // Opens this booth's page from the directory's Visit Booth button.
+  onVisitBooth?: () => void;
 };
 
 // One booth banner: a landscape frame with a dark placeholder where the
@@ -59,7 +61,7 @@ type BannerProps = {
 // and display number, and an optional Featured badge. Tapping anywhere on
 // the banner expands or collapses the booth's directory underneath; the
 // chevron shows which. Static: no images, no data.
-export function BoothBanner({ booth, width, expanded, onToggle }: BannerProps) {
+export function BoothBanner({ booth, width, expanded, onToggle, onVisitBooth }: BannerProps) {
   const height = Math.round(width / (booth.featured ? FEATURED_ASPECT : STANDARD_ASPECT));
   const nameInset = Math.max(16, width * NAME_INSET);
   const nameTop = height / 2 + NAME_BELOW_CENTER - NAME_LINE;
@@ -106,7 +108,7 @@ export function BoothBanner({ booth, width, expanded, onToggle }: BannerProps) {
           style={styles.expanded}
           entering={FadeIn.duration(FADE_IN_MS)}
           exiting={FadeOut.duration(FADE_OUT_MS)}>
-          <BoothDirectory content={booth.directory} />
+          <BoothDirectory content={booth.directory} onVisitBooth={onVisitBooth} />
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -158,7 +160,13 @@ function Chevron({ up }: { up: boolean }) {
 }
 
 // Vertical list of booth banners. Expansion is local UI state only.
-export function BoothBannerList({ booths }: { booths: BoothBannerContent[] }) {
+export function BoothBannerList({
+  booths,
+  onVisitBooth,
+}: {
+  booths: BoothBannerContent[];
+  onVisitBooth?: (boothId: string) => void;
+}) {
   const { width: windowWidth } = useWindowDimensions();
   const width = windowWidth - CB_GUTTER * 2;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -183,6 +191,7 @@ export function BoothBannerList({ booths }: { booths: BoothBannerContent[] }) {
             width={width}
             expanded={expanded.has(booth.id)}
             onToggle={() => toggle(booth.id)}
+            onVisitBooth={onVisitBooth ? () => onVisitBooth(booth.id) : undefined}
           />
         ))}
       </View>

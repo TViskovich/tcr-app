@@ -61,32 +61,52 @@ export type BoothDirectorySection = {
   entries: string[];
 };
 
-// One column holds one or more stacked sections.
+// One column holds one or more stacked sections. `flex` is the column's
+// relative width (default 1, i.e. equal columns).
 export type BoothDirectoryColumn = {
   sections: BoothDirectorySection[];
+  flex?: number;
+};
+
+// Directory buttons. Only Visit Booth can be wired up (it opens the booth
+// page); Message stays a visual placeholder.
+export type BoothDirectoryAction = {
+  kind: 'message' | 'visit-booth';
+  label: string;
 };
 
 export type BoothDirectoryContent = {
   heading: string;
   columns: BoothDirectoryColumn[];
-  actions: string[];
+  actions: BoothDirectoryAction[];
 };
+
+// The community sections every booth directory lists (Chat Rooms, then
+// Selling over Bulletin). Shared by the Booths list and the booth page.
+export const PLACEHOLDER_COMMUNITY_COLUMNS: BoothDirectoryColumn[] = [
+  { sections: [{ title: 'Chat Rooms', entries: ['the-lobby', 'new-releases', 'top-9-showcase'] }] },
+  {
+    sections: [
+      { title: 'Selling', entries: ['open-floor'] },
+      { title: 'Bulletin', entries: ['cache-updates'] },
+    ],
+  },
+];
 
 // The directory layout the official CacheCase booth uses; other placeholder
 // booths reuse it with their own name heading the first column.
 export const placeholderBoothDirectory = (boothName: string): BoothDirectoryContent => ({
   heading: 'Directory',
+  // The middle column carries the longest entry names.
   columns: [
-    { sections: [{ title: boothName, entries: ['profile', 'collections', 'items'] }] },
-    { sections: [{ title: 'Chat Rooms', entries: ['the-lobby', 'new-releases', 'top-9-showcase'] }] },
-    {
-      sections: [
-        { title: 'Selling', entries: ['open-floor'] },
-        { title: 'Bulletin', entries: ['cache-updates'] },
-      ],
-    },
+    { sections: [{ title: boothName, entries: ['profile', 'collections', 'items'] }], flex: 1 },
+    { ...PLACEHOLDER_COMMUNITY_COLUMNS[0], flex: 1.35 },
+    { ...PLACEHOLDER_COMMUNITY_COLUMNS[1], flex: 1.1 },
   ],
-  actions: ['Message', 'Visit Booth'],
+  actions: [
+    { kind: 'message', label: 'Message' },
+    { kind: 'visit-booth', label: 'Visit Booth' },
+  ],
 });
 
 // One booth banner. `displayNumber` is display text only: it is not a booth

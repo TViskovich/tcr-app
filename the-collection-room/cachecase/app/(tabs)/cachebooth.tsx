@@ -11,6 +11,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ActivityGrid } from '@/components/cachebooth/activity-card';
 import { BoothBannerList } from '@/components/cachebooth/booth-banner';
+import { boothPageHref } from '@/components/cachebooth/booth-page/booth-page-content';
 import { BoothsSubNav } from '@/components/cachebooth/booths-sub-nav';
 import { BulletinCarousel } from '@/components/cachebooth/bulletin-card';
 import { CacheBoothHeader } from '@/components/cachebooth/cachebooth-header';
@@ -103,12 +104,16 @@ function LiveSection() {
 }
 
 function BoothsSection() {
+  const router = useRouter();
   const [tab, setTab] = useState<BoothsTab>('following');
   return (
     <View>
       <BoothsSubNav items={BOOTHS_TABS} selected={tab} onSelect={setTab} />
       <View style={styles.boothsBody}>
-        {tab === 'following' ? <BoothBannerList booths={PLACEHOLDER_FOLLOWING_BOOTHS} /> : null}
+        {tab === 'following' ? <BoothBannerList
+            booths={PLACEHOLDER_FOLLOWING_BOOTHS}
+            onVisitBooth={(boothId) => router.push(boothPageHref(boothId))}
+          /> : null}
         {tab === 'explore' ? <SectionPlaceholder title="Explore" /> : null}
         {tab === 'local' ? <SectionPlaceholder title="Local" /> : null}
       </View>

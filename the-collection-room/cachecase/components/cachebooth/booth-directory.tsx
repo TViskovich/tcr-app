@@ -1,12 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { BoothDirectoryContent } from './cachebooth-content';
-import { CB } from './cachebooth-theme';
+import type { BoothDirectoryAction, BoothDirectoryContent } from './cachebooth-content';
+import { CB, CB_FONT } from './cachebooth-theme';
 
-// Relative column widths (official CacheCase booth reference): the middle
-// column carries the longest entry names.
-const COLUMN_FLEX = [1, 1.35, 1.1];
 const PANEL_RADIUS = 3;
 const PANEL_PADDING = 15;
 const BUTTON_HEIGHT = 36;
@@ -14,26 +11,18 @@ const BUTTON_MIN_WIDTH = 96;
 const BUTTON_RADIUS = 10;
 const BUTTON_BORDER = 1.5;
 
-// Condensed lettering to match the booth banner nameplate. Avenir Next
-// Condensed ships with iOS; other platforms fall back to the system font.
-const HEADING_FONT = Platform.select({
-  ios: { fontFamily: 'AvenirNextCondensed-Bold' },
-  default: { fontWeight: '800' as const },
-});
-const SECTION_FONT = Platform.select({
-  ios: { fontFamily: 'AvenirNextCondensed-DemiBold' },
-  default: { fontWeight: '700' as const },
-});
-const ENTRY_FONT = Platform.select({
-  ios: { fontFamily: 'AvenirNextCondensed-Medium' },
-  default: { fontWeight: '500' as const },
-});
+type Props = {
+  content: BoothDirectoryContent;
+  // Wires up the Visit Booth button. Without it, Visit Booth is a placeholder.
+  onVisitBooth?: () => void;
+};
 
-// A booth's expanded directory: heading, columns of sections with entries,
-// a divider and centered action buttons. Everything is display only — the
-// entries and buttons are visual placeholders with no press handlers, so
-// nothing here can navigate, message or open anything.
-export function BoothDirectory({ content }: { content: BoothDirectoryContent }) {
+// A booth's directory: heading, columns of sections with entries, and
+// (when the content has actions) a divider and centered buttons. The entries
+// and the Message button are visual placeholders with no press handlers;
+// Visit Booth is the only control that can do anything, and only when
+// onVisitBooth is given.
+export function BoothDirectory({ content, onVisitBooth }: Props) {
   return (
     <View style={styles.panel}>
       <Text style={styles.heading} accessibilityRole="header">
@@ -41,7 +30,7 @@ export function BoothDirectory({ content }: { content: BoothDirectoryContent }) 
       </Text>
       <View style={styles.columns}>
         {content.columns.map((column, ci) => (
-          <View key={ci} style={[styles.column, { flex: COLUMN_FLEX[ci] ?? 1 }]}>
+          <View key={ci} style={[styles.column, { flex: column.flex ?? 1 }]}>
             {column.sections.map((section) => (
               <View key={section.title} style={styles.section}>
                 <Text style={styles.sectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
@@ -66,8 +55,12 @@ export function BoothDirectory({ content }: { content: BoothDirectoryContent }) 
         <>
           <View style={styles.divider} />
           <View style={styles.actions}>
-            {content.actions.map((label) => (
-              <PlaceholderButton key={label} label={label} />
+            {content.actions.map((action) => (
+              <DirectoryButton
+                key={action.kind}
+                action={action}
+                onPress={action.kind === 'visit-booth' ? onVisitBooth : undefined}
+              />
             ))}
           </View>
         </>
@@ -77,24 +70,33 @@ export function BoothDirectory({ content }: { content: BoothDirectoryContent }) 
 }
 
 // Brand-foil outline around a dark interior (same treatment as the selected
-// CacheBooth section tab). Not pressable: announced as an unavailable button.
-function PlaceholderButton({ label }: { label: string }) {
-  return (
-    <LinearGradient
-      colors={[...CB.foil]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.buttonBorder}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: true }}>
+// CacheBooth section tab). Without onPress it isn't pressable and is
+// announced as an unavailable button.
+function DirectoryButton({ action, onPress }: { action: BoothDirectoryAction; onPress?: () => void }) {
+  const face = (
+    <LinearGradient colors={[...CB.foil]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.buttonBorder}>
       <View style={styles.buttonFill}>
         <Text style={styles.buttonLabel} numberOfLines={1}>
-          {label}
+          {action.label}
         </Text>
       </View>
     </LinearGradient>
+  );
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        style={({ pressed }) => pressed && styles.pressed}
+        accessibilityRole="button"
+        accessibilityLabel={action.label}>
+        {face}
+      </Pressable>
+    );
+  }
+  return (
+    <View accessible accessibilityRole="button" accessibilityLabel={action.label} accessibilityState={{ disabled: true }}>
+      {face}
+    </View>
   );
 }
 
@@ -111,7 +113,7 @@ const styles = StyleSheet.create({
   heading: {
     color: CB.textPrimary,
     fontSize: 25,
-    ...HEADING_FONT,
+    ...CB_FONT.condensedBold,
   },
   columns: {
     flexDirection: 'row',
@@ -130,13 +132,13 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 22,
     marginBottom: 2,
-    ...SECTION_FONT,
+    ...CB_FONT.condensedDemi,
   },
   entry: {
     color: CB.directoryEntry,
     fontSize: 16,
     lineHeight: 21,
-    ...ENTRY_FONT,
+    ...CB_FONT.condensedMedium,
   },
   divider: {
     height: StyleSheet.hairlineWidth * 2,
@@ -166,6 +168,9 @@ const styles = StyleSheet.create({
   buttonLabel: {
     color: CB.textPrimary,
     fontSize: 17,
-    ...HEADING_FONT,
+    ...CB_FONT.condensedBold,
+  },
+  pressed: {
+    opacity: 0.75,
   },
 });

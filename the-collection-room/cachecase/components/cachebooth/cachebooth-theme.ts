@@ -2,6 +2,8 @@
 // Colors are taken from the existing app palette (PV2) and the CacheCase
 // brand foil (IRIDESCENT_STROKE) rather than new hex values, so the screen
 // stays in the same dark theme as the rest of the app.
+import { Platform } from 'react-native';
+
 import { IRIDESCENT_STROKE } from '@/components/navigation/cachecase-grid-icon';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 
@@ -39,3 +41,21 @@ export const CB_GUTTER = 16;
 export const CB_SECTION_GAP = 28;
 export const CB_GRID_GAP = 10;
 export const CB_CARD_RADIUS = 16;
+
+// Condensed display lettering (booth nameplates, directory, booth page).
+// Avenir Next Condensed ships with iOS; other platforms fall back to the
+// system font at a matching weight.
+export const CB_FONT = {
+  condensedBold: Platform.select({
+    ios: { fontFamily: 'AvenirNextCondensed-Bold' },
+    default: { fontWeight: '800' as const },
+  }),
+  condensedDemi: Platform.select({
+    ios: { fontFamily: 'AvenirNextCondensed-DemiBold' },
+    default: { fontWeight: '700' as const },
+  }),
+  condensedMedium: Platform.select({
+    ios: { fontFamily: 'AvenirNextCondensed-Medium' },
+    default: { fontWeight: '500' as const },
+  }),
+};

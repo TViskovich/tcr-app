@@ -209,6 +209,8 @@ function RootLayoutNav() {
                 own headers (same reason). */}
             <Stack.Screen name="cachebooth-room/index" options={{ headerShown: false }} />
             <Stack.Screen name="cachebooth-room/[roomId]" options={{ headerShown: false }} />
+            {/* CacheBooth individual booth page: renders its own header. */}
+            <Stack.Screen name="cachebooth-booth/[boothId]" options={{ headerShown: false }} />
             <Stack.Screen name="account/delete" options={{ headerShown: false }} />
             <Stack.Screen name="account/export" options={{ headerShown: false }} />
             <Stack.Screen name="account/password" options={{ headerShown: false }} />
