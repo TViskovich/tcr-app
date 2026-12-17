@@ -207,15 +207,30 @@ export function newestFromOthers(messages: readonly RoomMessage[], userId: strin
 // delivered at most once (a replication reconnect skips whatever committed
 // meanwhile), so each lease renewal reports how many signals the server sent
 // this viewer about the room; fewer received since the previous renewal means
-// something was missed. A signal still in flight at renewal time can cause
-// one unneeded re-read, never a missed one.
+// something was missed, and the caller re-reads everything.
+//
+// A signal still in flight at renewal time looks like a shortfall (one
+// unneeded re-read, never a missed one). When it then arrives, it must not be
+// credited to the next interval, or it would mask a signal lost there. So
+// after a shortfall, up to that many signals arriving within LATE_SIGNAL_MS
+// are taken as those late arrivals (already covered by the re-read) and not
+// counted; later arrivals count normally.
+export const LATE_SIGNAL_MS = 5_000;
+
 export class SignalLedger {
   private received = 0;
   private baseSent: number | null = null;
   private baseReceived = 0;
+  // Late arrivals still expected from the last shortfall, until lateUntil.
+  private late = 0;
+  private lateUntil = 0;
 
   // A signal for this room arrived.
-  receive() {
+  receive(now = Date.now()) {
+    if (this.late > 0 && now <= this.lateUntil) {
+      this.late -= 1;
+      return;
+    }
     this.received += 1;
   }
 
@@ -223,19 +238,47 @@ export class SignalLedger {
   // (null: not reported). True when signals were missed since the previous
   // renewal. `fresh` (a new or lapsed lease, which is re-read anyway) just
   // starts counting again.
-  renewed(sent: number | null, fresh = false): boolean {
-    const missed =
-      !fresh &&
-      sent !== null &&
-      this.baseSent !== null &&
-      (sent < this.baseSent || sent - this.baseSent > this.received - this.baseReceived);
+  renewed(sent: number | null, fresh = false, now = Date.now()): boolean {
+    let shortfall = 0;
+    let missed = false;
+    if (!fresh && sent !== null && this.baseSent !== null) {
+      const sentSince = sent - this.baseSent;
+      const arrived = this.received - this.baseReceived;
+      missed = sentSince < 0 || sentSince > arrived;
+      shortfall = Math.max(0, sentSince - arrived);
+    }
     this.baseSent = sent;
     this.baseReceived = this.received;
+    this.late = shortfall;
+    this.lateUntil = now + LATE_SIGNAL_MS;
     return missed;
   }
 
   // Forget the baseline (the lease was refused or the channel replaced).
   reset() {
     this.baseSent = null;
+    this.late = 0;
   }
+}
+
+// The one line shown above the composer. A room notice (moderation, access,
+// a refused send) always wins. A generic refresh failure is expected while
+// the live connection is being re-established and says less than
+// "Reconnecting…", so that yields while a reconnect is under way; any other
+// history error (such as an earlier page failing) still shows.
+export const REFRESH_ERROR = 'Couldn’t refresh messages. Check your connection and try again.';
+export const RECONNECTING_LINE = 'Reconnecting…';
+export const PAUSED_LINE = 'Live updates paused. Refresh from the ⋯ menu.';
+
+export function composerNotice(
+  notice: string | null | undefined,
+  historyError: string | null,
+  live: 'connecting' | 'live' | 'reconnecting' | 'paused',
+): string | null {
+  if (notice) return notice;
+  if (live === 'reconnecting' && historyError === REFRESH_ERROR) return RECONNECTING_LINE;
+  if (historyError) return historyError;
+  if (live === 'reconnecting') return RECONNECTING_LINE;
+  if (live === 'paused') return PAUSED_LINE;
+  return null;
 }

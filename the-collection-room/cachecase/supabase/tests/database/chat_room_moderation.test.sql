@@ -402,8 +402,12 @@ SELECT is((SELECT count(*)::int FROM public.moderation_actions WHERE action = 'r
   'the lift is logged');
 SELECT is((SELECT array_agg(metadata ->> 'role' ORDER BY created_at) FROM public.moderation_actions WHERE action = 'room_role' AND target_id = pg_temp.u(3)),
   ARRAY['moderator', 'member'], 'each role change is logged once (no-op changes are not)');
+-- Scoped to this file's own actors (the 14 fixture accounts): audit rows are
+-- append-only, so legitimate rows left in a shared local database by earlier
+-- manual testing must not count. Every fixture actor but u(8) was refused.
 SELECT is((SELECT count(*)::int FROM public.moderation_actions WHERE action IN ('room_sanction', 'room_sanction_lift', 'room_role')
-             AND admin_id NOT IN (pg_temp.u(8))), 0, 'refused attempts leave no audit rows');
+             AND admin_id IN (SELECT pg_temp.u(n) FROM generate_series(1, 14) n)
+             AND admin_id <> pg_temp.u(8)), 0, 'refused attempts leave no audit rows');
 SELECT throws_ok(format('UPDATE public.moderation_actions SET note = %L WHERE action = %L', 'edited', 'room_role'), '42501', 'moderation_actions_append_only',
   'the audit log stays append-only');
 

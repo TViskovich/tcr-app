@@ -226,6 +226,28 @@ async function main() {
   sql(`UPDATE private.chat_rooms_config SET enabled = true, changed_at = clock_timestamp(), changed_by = 'chat-room-realtime-it'`);
   await settle();
 
+  step('8. One account on two devices (CR5)');
+  // E's second device: its own client and socket on E's topic.
+  const E2 = createClient(st.API_URL, st.ANON_KEY, opts);
+  E2.realtime.setAuth(E.token);
+  const e2got: Signal[] = [];
+  check('E\'s second device joins E\'s topic', (await join(E2, `chat_user:${E.id}`, e2got)).status === 'SUBSCRIBED');
+  const [dev1, dev2] = [randomUUID(), randomUUID()];
+  const w1 = await E.client.rpc('watch_chat_room', { p_room_id: room, p_client_id: dev1 });
+  // REST calls go through E's signed-in client; the device is the client id.
+  const w2 = await E.client.rpc('watch_chat_room', { p_room_id: room, p_client_id: dev2 });
+  check('each device takes its own lease', !w1.error && !w2.error, [w1.error, w2.error]);
+  await E.client.rpc('unwatch_chat_room', { p_room_id: room, p_client_id: dev1 });
+  reset(...all);
+  e2got.length = 0;
+  await send(A, room, 'E left on one device');
+  await settle();
+  check('leaving on device 1 does not end device 2\'s live updates', e2got.map((s) => s.payload.kind).join() === 'message',
+    e2got.map((s) => s.payload.kind));
+  const renewed = (await E.client.rpc('watch_chat_room', { p_room_id: room, p_client_id: dev2 })).data as { signals: number } | null;
+  check('…and device 2\'s count matches what it received (nothing lost, nothing to repair)', renewed?.signals === 1, renewed);
+  await E2.removeAllChannels();
+
   for (const u of all) await u.client.removeAllChannels();
 }
 

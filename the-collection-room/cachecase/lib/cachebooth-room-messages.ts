@@ -151,6 +151,28 @@ export function mergeNewestPage(
   return mergeMessages(older, sortedPage);
 }
 
+// A window re-read (the newest messages down to the oldest one loaded,
+// re-read) applied to what is shown. It is authoritative for the range it
+// covers: anything shown there but missing from it was deleted, hidden or
+// became invisible, so it is dropped. Older rows (loaded on scroll while it
+// was in flight) are kept only when there is more history and the window
+// reached all the way down (`complete`). If it stopped short at its page
+// budget, the rows beyond it were not re-checked, so they are dropped (they
+// load again, re-checked, on scroll) instead of staying on screen stale; a
+// hidden or deleted message never lingers there. `keptOlder` says whether
+// older rows were kept (whose own hasOlder answer then stands).
+export function mergeWindow(
+  existing: readonly RoomMessage[],
+  window: readonly RoomMessage[],
+  hasOlder: boolean,
+  complete: boolean,
+): { messages: RoomMessage[]; keptOlder: boolean } {
+  const sorted = mergeMessages(window);
+  const oldest = sorted[0];
+  const older = hasOlder && complete && oldest ? existing.filter((m) => compareMessages(m, oldest) < 0) : [];
+  return { messages: mergeMessages(older, sorted), keptOlder: older.length > 0 };
+}
+
 // The cursor for the next older page: the oldest message shown.
 export function olderPageCursor(messages: readonly RoomMessage[]): { createdAt: string; id: string } | null {
   const oldest = messages[0];

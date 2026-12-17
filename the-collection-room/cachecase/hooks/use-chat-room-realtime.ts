@@ -1,4 +1,5 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import * as Crypto from 'expo-crypto';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
@@ -70,6 +71,10 @@ export function useChatRoomRealtime({
   const requestRef = useRef(requestSync);
   const readyRef = useRef(ready);
   const [ledger] = useState(() => new SignalLedger());
+  // This screen's own lease (20261217120000): the same account viewing the
+  // room on another device keeps a separate one, so leaving here never ends
+  // the lease there.
+  const [clientId] = useState(() => Crypto.randomUUID());
 
   useEffect(() => {
     requestRef.current = requestSync;
@@ -157,7 +162,7 @@ export function useChatRoomRealtime({
     let heldUntil: number | null = null;
     const renew = async () => {
       const before = Date.now();
-      const call = leaseQueue.current.then(() => watchChatRoom(roomId));
+      const call = leaseQueue.current.then(() => watchChatRoom(roomId, clientId));
       leaseQueue.current = call.catch(() => undefined);
       const result = await call;
       if (cancelled) return;
@@ -185,15 +190,15 @@ export function useChatRoomRealtime({
       // it lapse, and a lapsed-but-recent lease still receives access signals
       // (so a reopened room is noticed). Leaving the room releases it below.
     };
-  }, [roomId, userId, ready, live, appActive, ledger]);
+  }, [roomId, userId, ready, live, appActive, ledger, clientId]);
 
   // Leaving the room (or switching account): release the lease.
   useEffect(() => {
     if (!roomId || !userId) return;
     return () => {
-      leaseQueue.current = leaseQueue.current.then(() => unwatchChatRoom(roomId)).catch(() => undefined);
+      leaseQueue.current = leaseQueue.current.then(() => unwatchChatRoom(roomId, clientId)).catch(() => undefined);
     };
-  }, [roomId, userId]);
+  }, [roomId, userId, clientId]);
 
   // Back in the foreground after giving up: start again.
   useEffect(() => {

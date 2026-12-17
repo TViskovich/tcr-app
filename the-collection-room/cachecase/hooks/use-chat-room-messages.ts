@@ -14,6 +14,7 @@ import {
   compareMessages,
   mergeMessages,
   mergeNewestPage,
+  mergeWindow,
   olderPageCursor,
   prepareMessageBody,
   removeMessage,
@@ -22,7 +23,7 @@ import {
   type PendingSend,
   type RoomMessage,
 } from '@/lib/cachebooth-room-messages';
-import { LocalLog, SyncScheduler, type SyncScope } from '@/lib/cachebooth-room-sync';
+import { LocalLog, REFRESH_ERROR, SyncScheduler, type SyncScope } from '@/lib/cachebooth-room-sync';
 import {
   deleteMyChatRoomMessage,
   fetchChatRoom,
@@ -79,9 +80,10 @@ const UNAVAILABLE = 'This chat room isn’t available.';
 // setTimeout's ceiling; a longer mute or ban is re-checked on the next refresh.
 const MAX_TIMER_MS = 2 ** 31 - 1;
 // A window re-read pages through what is loaded in pages sized to it (at
-// least a normal page, at most the server's maximum of 100), at most 10 pages;
-// anything older stays as loaded until scrolled, and nothing older than what
-// was loaded is added (so a re-read never grows the list on its own).
+// least a normal page, at most the server's maximum of 100), at most 10 pages,
+// and nothing older than what was loaded is added (so a re-read never grows
+// the list on its own). Anything loaded beyond that budget is dropped rather
+// than left unchecked (see mergeWindow); it loads again on scroll.
 const WINDOW_PAGE_SIZE = 100;
 const WINDOW_MAX_PAGES = 10;
 
@@ -89,30 +91,35 @@ type Cursor = { createdAt: string; id: string };
 
 // The newest messages down to (and including) `boundary`, the oldest message
 // already loaded (`loaded` of them); just the newest page when nothing older
-// is loaded.
+// is loaded. `complete`: it reached `boundary` (or the start of the room)
+// within the page budget.
 async function fetchWindow(
   roomId: string,
   boundary: Cursor | null,
   loaded: number,
-): Promise<Result<{ messages: RoomMessage[]; hasOlder: boolean }>> {
+): Promise<Result<{ messages: RoomMessage[]; hasOlder: boolean; complete: boolean }>> {
   const pageSize = boundary ? Math.min(WINDOW_PAGE_SIZE, Math.max(ROOM_PAGE_SIZE, loaded)) : ROOM_PAGE_SIZE;
   let cursor: Cursor | null = null;
   let messages: RoomMessage[] = [];
   let full = false;
+  let complete = false;
   for (let i = 0; i < WINDOW_MAX_PAGES; i += 1) {
     const page = await listChatRoomMessages(roomId, cursor, pageSize);
     if (!page.ok) return page;
     messages = [...page.value.messages, ...messages];
     full = page.value.full;
     const oldest = page.value.messages[0];
-    if (!full || !boundary || !oldest || compareMessages(oldest, boundary) <= 0) break;
+    if (!full || !boundary || !oldest || compareMessages(oldest, boundary) <= 0) {
+      complete = true;
+      break;
+    }
     cursor = { createdAt: oldest.createdAt, id: oldest.id };
   }
   if (boundary) {
     const kept = messages.filter((m) => compareMessages(m, boundary) >= 0);
-    if (kept.length < messages.length) return { ok: true, value: { messages: kept, hasOlder: true } };
+    if (kept.length < messages.length) return { ok: true, value: { messages: kept, hasOlder: true, complete } };
   }
-  return { ok: true, value: { messages, hasOlder: full } };
+  return { ok: true, value: { messages, hasOlder: full, complete } };
 }
 
 export function useChatRoomMessages(roomId: string | undefined, userId: string | undefined) {
@@ -226,7 +233,9 @@ export function useChatRoomMessages(roomId: string | undefined, userId: string |
         scope === 'window'
           ? fetchWindow(roomId, boundary, messagesRef.current.length)
           : listChatRoomMessages(roomId, null, ROOM_PAGE_SIZE).then((r) =>
-              r.ok ? { ok: true as const, value: { messages: r.value.messages, hasOlder: r.value.full } } : r,
+              r.ok
+                ? { ok: true as const, value: { messages: r.value.messages, hasOlder: r.value.full, complete: true } }
+                : r,
             ),
         unresolved ? findMyChatRoomMessage(roomId, unresolved.nonce) : Promise.resolve(null),
       ]);
@@ -246,7 +255,7 @@ export function useChatRoomMessages(roomId: string | undefined, userId: string |
       if ((roomResult && (!roomResult.ok || !roomResult.value)) || !page.ok) {
         // Keep what is on screen after a failed re-read; say so.
         if (readyRef.current) {
-          setHistoryError('Couldn’t refresh messages. Check your connection and try again.');
+          setHistoryError(REFRESH_ERROR);
         } else {
           setAccess({ status: 'error', message: LOAD_ERROR });
         }
@@ -284,12 +293,11 @@ export function useChatRoomMessages(roomId: string | undefined, userId: string |
           // Older pages kept (the page reached back into them): their answer stands.
           if (next.length > fetched.length) hasMore = hasOlderRef.current;
         } else {
-          // The window is authoritative for everything it covers. Older pages
-          // loaded while it was in flight are kept when there is more history.
-          const oldest = fetched[0];
-          const older = page.value.hasOlder && oldest ? prev.filter((m) => compareMessages(m, oldest) < 0) : [];
-          next = mergeMessages(older, fetched);
-          if (older.length > 0) hasMore = hasOlderRef.current;
+          // The window is authoritative for everything it covers (see
+          // mergeWindow for what happens to rows older than it).
+          const merged = mergeWindow(prev, fetched, page.value.hasOlder, page.value.complete);
+          next = merged.messages;
+          if (merged.keptOlder) hasMore = hasOlderRef.current;
         }
         return log.replay(mergeMessages(next, extra), since);
       });
@@ -314,6 +322,7 @@ export function useChatRoomMessages(roomId: string | undefined, userId: string |
     olderRef.current = true;
     setLoadingOlder(true);
     const myAccess = accessGeneration.current;
+    const syncsBefore = loadGeneration.current;
     const result = await listChatRoomMessages(roomId, cursor, ROOM_PAGE_SIZE);
     if (!alive.current) return;
     olderRef.current = false;
@@ -330,7 +339,11 @@ export function useChatRoomMessages(roomId: string | undefined, userId: string |
     updateMessages((prev) => mergeMessages(result.value.messages, prev));
     hasOlderRef.current = result.value.full;
     setHasOlder(result.value.full);
-  }, [roomId, hasOlder, loseAccess, updateMessages]);
+    // A re-read started while this page was in flight did not cover it (its
+    // range was fixed when it started), yet a change it was sent for may be
+    // newer than this page: re-read once more, now including it.
+    if (loadGeneration.current !== syncsBefore) requestSync('window');
+  }, [roomId, hasOlder, loseAccess, updateMessages, requestSync]);
 
   // A mute with an end time: re-check when it should end.
   useEffect(() => {

@@ -75,10 +75,10 @@ SELECT is((SELECT count(*)::int FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 
            WHERE has_table_privilege('authenticated', 'private.chat_room_viewers', p)
               OR has_table_privilege('anon', 'private.chat_room_viewers', p)), 0,
   'viewer leases are not readable or writable by clients');
-SELECT ok(has_function_privilege('authenticated', 'public.watch_chat_room(uuid)', 'EXECUTE')
-      AND has_function_privilege('authenticated', 'public.unwatch_chat_room(uuid)', 'EXECUTE')
-      AND NOT has_function_privilege('anon', 'public.watch_chat_room(uuid)', 'EXECUTE')
-      AND NOT has_function_privilege('anon', 'public.unwatch_chat_room(uuid)', 'EXECUTE'),
+SELECT ok(has_function_privilege('authenticated', 'public.watch_chat_room(uuid,uuid)', 'EXECUTE')
+      AND has_function_privilege('authenticated', 'public.unwatch_chat_room(uuid,uuid)', 'EXECUTE')
+      AND NOT has_function_privilege('anon', 'public.watch_chat_room(uuid,uuid)', 'EXECUTE')
+      AND NOT has_function_privilege('anon', 'public.unwatch_chat_room(uuid,uuid)', 'EXECUTE'),
   'watch/unwatch: signed-in only');
 SELECT is((SELECT count(*)::int FROM unnest(ARRAY[
              'private.chat_room_readable_by(uuid,uuid)', 'private.chat_user_policy_pending(uuid)',

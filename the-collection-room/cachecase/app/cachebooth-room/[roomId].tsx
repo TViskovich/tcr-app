@@ -50,7 +50,7 @@ import { useForegroundGeneration } from '@/lib/app-foreground';
 import { useAuth } from '@/lib/auth';
 import { restrictionUntilPhrase } from '@/lib/cachebooth-room-errors';
 import { startsGroup, type RoomMessage, type RoomModeration } from '@/lib/cachebooth-room-messages';
-import { newestFromOthers } from '@/lib/cachebooth-room-sync';
+import { composerNotice, newestFromOthers } from '@/lib/cachebooth-room-sync';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
@@ -285,13 +285,7 @@ function RoomScreen({ roomId, userId }: { roomId: string | undefined; userId: st
 
   const room = chat.access.room;
   const readOnly = room.status !== 'active';
-  const liveLine =
-    live.state === 'reconnecting'
-      ? 'Reconnecting…'
-      : live.state === 'paused'
-        ? 'Live updates paused. Refresh from the ⋯ menu.'
-        : null;
-  const composerLine = chat.notice?.message ?? chat.historyError ?? liveLine;
+  const composerLine = composerNotice(chat.notice?.message, chat.historyError, live.state);
 
   return (
     <View style={styles.container}>

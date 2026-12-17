@@ -6,12 +6,17 @@ import { test } from 'node:test';
 
 import type { RoomMessage } from './cachebooth-room-messages.ts';
 import {
+  composerNotice,
   LocalLog,
+  PAUSED_LINE,
+  RECONNECTING_LINE,
+  REFRESH_ERROR,
   newestFromOthers,
   parseChatSignal,
   RECONNECT_MAX_ATTEMPTS,
   reconnectDelayMs,
   scopeForSignal,
+  LATE_SIGNAL_MS,
   SignalLedger,
   SyncScheduler,
   widerScope,
@@ -229,4 +234,45 @@ test('SignalLedger: fewer signals received than sent since the last renewal mean
   assert.equal(l.renewed(3), false, 'no baseline after an unreported renewal');
   l.reset();
   assert.equal(l.renewed(10), false, 'after reset only the baseline is set');
+});
+
+test('SignalLedger: a late arrival cannot mask a signal lost in the next interval', () => {
+  const l = new SignalLedger();
+  l.renewed(0, true, 0);
+  // B is sent just before a renewal and is still in flight: a shortfall, so
+  // the client re-reads (which already covers B).
+  assert.equal(l.renewed(1, false, 30_000), true);
+  // B arrives a moment later; then A is sent but lost. Counted per interval,
+  // B's arrival would offset A's loss (1 sent, 1 received); it must not.
+  l.receive(30_200);
+  assert.equal(l.renewed(2, false, 60_000), true, 'A was lost: re-read');
+});
+
+test('SignalLedger: only arrivals right after a shortfall are taken as late; no repeated re-reads', () => {
+  const l = new SignalLedger();
+  l.renewed(0, true, 0);
+  assert.equal(l.renewed(1, false, 30_000), true, 'B lost (or late): re-read');
+  l.receive(30_000 + LATE_SIGNAL_MS + 1); // C, well after the renewal: a new signal
+  assert.equal(l.renewed(2, false, 60_000), false, 'C counts normally');
+  l.receive(70_000);
+  assert.equal(l.renewed(3, false, 90_000), false, 'steady traffic never triggers re-reads');
+});
+
+test('composerNotice: reconnecting outranks only the generic refresh error', () => {
+  const older = 'Couldn’t load earlier messages. Scroll up to try again.';
+  // While reconnecting, the generic refresh failure yields.
+  assert.equal(composerNotice(null, REFRESH_ERROR, 'reconnecting'), RECONNECTING_LINE);
+  // Once live (or not reconnecting), the refresh failure still shows.
+  assert.equal(composerNotice(null, REFRESH_ERROR, 'live'), REFRESH_ERROR);
+  assert.equal(composerNotice(null, REFRESH_ERROR, 'paused'), REFRESH_ERROR);
+  // A specific history error is kept even during a reconnect.
+  assert.equal(composerNotice(null, older, 'reconnecting'), older);
+  // Room notices (moderation, access, refused sends) always win.
+  assert.equal(composerNotice('You’re muted in this room.', REFRESH_ERROR, 'reconnecting'), 'You’re muted in this room.');
+  assert.equal(composerNotice('You’re muted in this room.', null, 'paused'), 'You’re muted in this room.');
+  // Live-state lines when nothing else is shown.
+  assert.equal(composerNotice(null, null, 'reconnecting'), RECONNECTING_LINE);
+  assert.equal(composerNotice(undefined, null, 'paused'), PAUSED_LINE);
+  assert.equal(composerNotice(null, null, 'live'), null);
+  assert.equal(composerNotice(null, null, 'connecting'), null);
 });

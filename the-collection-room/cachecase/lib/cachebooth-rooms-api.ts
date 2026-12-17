@@ -225,16 +225,17 @@ export function fetchMyRoomRestrictions(roomId: string): Promise<Result<RoomRest
 
 // ── Live updates (CR4, 20261214130000_chat_room_realtime_signals.sql) ─────
 
-// A short lease saying this collector is viewing the room, so the database
-// addresses change signals to their private topic. Refused (unavailable)
-// unless they can read the room right now. Returns the lease length and how
-// many signals about this room have been sent to this collector under it
-// (null if not reported), so missed deliveries can be detected.
+// A short lease saying this collector is viewing the room on this device
+// (`clientId`, random per open room screen), so the database addresses change
+// signals to their private topic. Refused (unavailable) unless they can read
+// the room right now. Returns the lease length and how many signals about
+// this room have been sent under this device's lease (null if not reported),
+// so missed deliveries can be detected.
 export type ChatRoomLease = { seconds: number; signals: number | null };
 
-export function watchChatRoom(roomId: string): Promise<Result<ChatRoomLease>> {
+export function watchChatRoom(roomId: string, clientId: string): Promise<Result<ChatRoomLease>> {
   return attempt(async () => {
-    const { data, error } = await supabase.rpc('watch_chat_room', { p_room_id: roomId });
+    const { data, error } = await supabase.rpc('watch_chat_room', { p_room_id: roomId, p_client_id: clientId });
     if (error) return fail(error);
     const row = (data ?? {}) as { lease?: unknown; signals?: unknown };
     return {
@@ -247,10 +248,11 @@ export function watchChatRoom(roomId: string): Promise<Result<ChatRoomLease>> {
   });
 }
 
-// Best effort on leaving: an unrenewed lease lapses on its own.
-export function unwatchChatRoom(roomId: string): Promise<Result<null>> {
+// Best effort on leaving: an unrenewed lease lapses on its own. Releases
+// only this device's lease (the same account elsewhere keeps theirs).
+export function unwatchChatRoom(roomId: string, clientId: string): Promise<Result<null>> {
   return attempt(async () => {
-    const { error } = await supabase.rpc('unwatch_chat_room', { p_room_id: roomId });
+    const { error } = await supabase.rpc('unwatch_chat_room', { p_room_id: roomId, p_client_id: clientId });
     if (error) return fail(error);
     return { ok: true, value: null };
   });

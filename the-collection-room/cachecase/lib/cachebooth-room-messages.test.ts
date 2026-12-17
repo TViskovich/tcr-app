@@ -10,6 +10,7 @@ import {
   MESSAGE_GROUP_WINDOW_MS,
   mergeMessages,
   mergeNewestPage,
+  mergeWindow,
   olderPageCursor,
   pendingInPage,
   prepareMessageBody,
@@ -132,6 +133,29 @@ test('compareMessages orders by (created_at, id) like the server', () => {
 test('mergeMessages deduplicates by id and sorts oldest first', () => {
   const merged = mergeMessages([at(3), at(1)], [at(2), at(3, { body: 'm3 again' })]);
   assert.deepEqual(ids(merged), ['m1', 'm2', 'm3 again']);
+});
+
+test('mergeWindow: authoritative for its range; drops what is gone there', () => {
+  const existing = [at(1), at(2), at(3), at(4), at(5)];
+  const r = mergeWindow(existing, [at(5), at(2), at(3)], true, true);
+  assert.deepEqual(ids(r.messages), ['m1', 'm2', 'm3', 'm5'], 'm4 (hidden or deleted) is dropped; m1, older than the window, stays');
+});
+
+test('mergeWindow: older rows loaded meanwhile are kept when the window was complete', () => {
+  const existing = [at(1), at(2), at(3), at(4)];
+  const r = mergeWindow(existing, [at(3), at(4)], true, true);
+  assert.deepEqual(ids(r.messages), ['m1', 'm2', 'm3', 'm4']);
+  assert.equal(r.keptOlder, true);
+  assert.equal(mergeWindow(existing, [at(3), at(4)], false, true).keptOlder, false, 'no more history: nothing older to keep');
+});
+
+test('mergeWindow: past the page budget, unchecked older rows are dropped, never shown stale', () => {
+  // m2 was hidden by a moderator, but it lies beyond what the window could
+  // re-read: it must not stay on screen.
+  const existing = [at(1), at(2), at(3), at(4)];
+  const r = mergeWindow(existing, [at(3), at(4)], true, false);
+  assert.deepEqual(ids(r.messages), ['m3', 'm4']);
+  assert.equal(r.keptOlder, false, 'the window\'s own hasOlder stands, so older pages load again on scroll');
 });
 
 test('mergeNewestPage: a short page is the whole history and drops what is gone', () => {
