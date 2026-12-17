@@ -54,6 +54,41 @@ export const BOOTHS_TABS: { key: BoothsTab; label: string }[] = [
   { key: 'local', label: 'Local' },
 ];
 
+// Expanded booth directory (shown under a banner). Display text only: entries
+// and actions are visual placeholders with no destinations behind them.
+export type BoothDirectorySection = {
+  title: string;
+  entries: string[];
+};
+
+// One column holds one or more stacked sections.
+export type BoothDirectoryColumn = {
+  sections: BoothDirectorySection[];
+};
+
+export type BoothDirectoryContent = {
+  heading: string;
+  columns: BoothDirectoryColumn[];
+  actions: string[];
+};
+
+// The directory layout the official CacheCase booth uses; other placeholder
+// booths reuse it with their own name heading the first column.
+export const placeholderBoothDirectory = (boothName: string): BoothDirectoryContent => ({
+  heading: 'Directory',
+  columns: [
+    { sections: [{ title: boothName, entries: ['profile', 'collections', 'items'] }] },
+    { sections: [{ title: 'Chat Rooms', entries: ['the-lobby', 'new-releases', 'top-9-showcase'] }] },
+    {
+      sections: [
+        { title: 'Selling', entries: ['open-floor'] },
+        { title: 'Bulletin', entries: ['cache-updates'] },
+      ],
+    },
+  ],
+  actions: ['Message', 'Visit Booth'],
+});
+
 // One booth banner. `displayNumber` is display text only: it is not a booth
 // identifier and must not be stored or used to look anything up.
 export type BoothBannerContent = {
@@ -61,15 +96,24 @@ export type BoothBannerContent = {
   name: string;
   displayNumber: string;
   featured?: boolean;
+  directory: BoothDirectoryContent;
 };
 
 // Following: local visual fixtures. These are not accounts, booth records or
 // follow relationships, and the numbers are not reserved booth IDs.
+const fixture = (id: string, name: string, displayNumber: string, featured?: boolean): BoothBannerContent => ({
+  id,
+  name,
+  displayNumber,
+  featured,
+  directory: placeholderBoothDirectory(name.toLowerCase()),
+});
+
 export const PLACEHOLDER_FOLLOWING_BOOTHS: BoothBannerContent[] = [
-  { id: 'fixture-1', name: 'CACHECASE', displayNumber: '#101', featured: true },
-  { id: 'fixture-2', name: 'HITMERIPPERS', displayNumber: '#111' },
-  { id: 'fixture-3', name: 'LEGOBANDS', displayNumber: '#151' },
-  { id: 'fixture-4', name: 'THEGOAT', displayNumber: '#143' },
-  { id: 'fixture-5', name: 'POKEPOKE', displayNumber: '#345' },
-  { id: 'fixture-6', name: 'MR.JORDANS', displayNumber: '#352' },
+  fixture('fixture-1', 'CACHECASE', '#101', true),
+  fixture('fixture-2', 'HITMERIPPERS', '#111'),
+  fixture('fixture-3', 'LEGOBANDS', '#151'),
+  fixture('fixture-4', 'THEGOAT', '#143'),
+  fixture('fixture-5', 'POKEPOKE', '#345'),
+  fixture('fixture-6', 'MR.JORDANS', '#352'),
 ];

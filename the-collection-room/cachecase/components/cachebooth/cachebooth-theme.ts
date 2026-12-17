@@ -28,6 +28,10 @@ export const CB = {
   nameplateDark: '#A4A9B1',
   onNameplate: '#121317',
   bannerControl: 'rgba(28,28,32,0.86)',
+  // Expanded booth directory: panel a step lighter than the page, entries
+  // between the secondary and tertiary text tones.
+  directoryFill: PV2.panel,
+  directoryEntry: 'rgba(255,255,255,0.52)',
 } as const;
 
 // Horizontal page margin and vertical rhythm, matching other tab screens' 16pt gutters.

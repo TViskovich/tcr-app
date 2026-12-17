@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
+import { BoothDirectory } from './booth-directory';
 import type { BoothBannerContent } from './cachebooth-content';
 import { CB, CB_GUTTER } from './cachebooth-theme';
 
@@ -25,6 +27,14 @@ const EDGE_CLEARANCE = 10;
 const CHEVRON_SIZE = 30;
 const BANNER_RADIUS = 3;
 const BANNER_GAP = 10;
+const DIRECTORY_GAP = 14;
+// Expand/collapse timing: the directory fades while the banners below it
+// slide to their new positions. Reanimated follows the system Reduce Motion
+// setting.
+const MOVE_MS = 220;
+const FADE_IN_MS = 200;
+const FADE_OUT_MS = 120;
+const LAYOUT = LinearTransition.duration(MOVE_MS);
 
 // Condensed lettering like the reference. Avenir Next Condensed ships with
 // iOS (no font asset); other platforms fall back to the bold system font.
@@ -46,8 +56,9 @@ type BannerProps = {
 
 // One booth banner: a landscape frame with a dark placeholder where the
 // booth's image will go, the light-gray nameplate triangle holding the name
-// and display number, an optional Featured badge, and a chevron that
-// expands a placeholder panel underneath. Static: no images, no data.
+// and display number, and an optional Featured badge. Tapping anywhere on
+// the banner expands or collapses the booth's directory underneath; the
+// chevron shows which. Static: no images, no data.
 export function BoothBanner({ booth, width, expanded, onToggle }: BannerProps) {
   const height = Math.round(width / (booth.featured ? FEATURED_ASPECT : STANDARD_ASPECT));
   const nameInset = Math.max(16, width * NAME_INSET);
@@ -58,8 +69,14 @@ export function BoothBanner({ booth, width, expanded, onToggle }: BannerProps) {
   const nameWidth = Math.max(0, triangleWidthAtName - nameInset - EDGE_CLEARANCE);
 
   return (
-    <View>
-      <View style={[styles.frame, { height }]}>
+    <Animated.View layout={LAYOUT}>
+      <Pressable
+        style={({ pressed }) => [styles.frame, { height }, pressed && styles.pressed]}
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={`${booth.name} ${booth.displayNumber}`}
+        accessibilityHint={expanded ? 'Collapses the booth directory' : 'Expands the booth directory'}
+        accessibilityState={{ expanded }}>
         <Nameplate width={width} height={height} />
         <Text
           style={[styles.name, { top: nameTop, left: nameInset, width: nameWidth }]}
@@ -79,22 +96,20 @@ export function BoothBanner({ booth, width, expanded, onToggle }: BannerProps) {
             <Text style={styles.badgeText}>FEATURED</Text>
           </View>
         ) : null}
-        <Pressable
-          style={styles.chevron}
-          onPress={onToggle}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} ${booth.name}`}
-          accessibilityState={{ expanded }}>
+        {/* Indicator only: the whole banner is the button. */}
+        <View style={styles.chevron} pointerEvents="none">
           <Chevron up={expanded} />
-        </Pressable>
-      </View>
-      {expanded ? (
-        <View style={styles.expanded}>
-          <Text style={styles.expandedText}>Booth details coming soon</Text>
         </View>
+      </Pressable>
+      {expanded ? (
+        <Animated.View
+          style={styles.expanded}
+          entering={FadeIn.duration(FADE_IN_MS)}
+          exiting={FadeOut.duration(FADE_OUT_MS)}>
+          <BoothDirectory content={booth.directory} />
+        </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -156,18 +171,22 @@ export function BoothBannerList({ booths }: { booths: BoothBannerContent[] }) {
       return next;
     });
 
+  // Skip the directory fade when the list itself mounts or unmounts (tab
+  // switches); only taps animate.
   return (
-    <View style={styles.list}>
-      {booths.map((booth) => (
-        <BoothBanner
-          key={booth.id}
-          booth={booth}
-          width={width}
-          expanded={expanded.has(booth.id)}
-          onToggle={() => toggle(booth.id)}
-        />
-      ))}
-    </View>
+    <LayoutAnimationConfig skipEntering skipExiting>
+      <View style={styles.list}>
+        {booths.map((booth) => (
+          <BoothBanner
+            key={booth.id}
+            booth={booth}
+            width={width}
+            expanded={expanded.has(booth.id)}
+            onToggle={() => toggle(booth.id)}
+          />
+        ))}
+      </View>
+    </LayoutAnimationConfig>
   );
 }
 
@@ -222,17 +241,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  expanded: {
-    marginTop: 6,
-    paddingVertical: 28,
-    borderRadius: BANNER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth * 2,
-    borderColor: CB.bannerBorder,
-    backgroundColor: CB.placeholderFill,
-    alignItems: 'center',
+  pressed: {
+    opacity: 0.9,
   },
-  expandedText: {
-    color: CB.textTertiary,
-    fontSize: 14,
+  expanded: {
+    marginTop: DIRECTORY_GAP,
   },
 });
