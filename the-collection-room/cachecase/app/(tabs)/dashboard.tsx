@@ -25,6 +25,7 @@ import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar'
 import { useTaggingAvailable } from '@/hooks/use-tagging-available';
 import { useAuth } from '@/lib/auth';
 import { CACHECASE_FEATURES_URL } from '@/lib/cachecase-website';
+import { ONBOARDING_AVAILABLE } from '@/lib/onboarding/available';
 import { supabase } from '@/lib/supabase';
 import { SUPPORT_CONTACT, supportMailto } from '@/lib/support-contact';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
@@ -303,6 +304,26 @@ export default function DashboardScreen() {
             </View>
             <IconSymbol name="chevron.right" size={13} color={DASH.textTertiary} />
           </Pressable>
+          {/* Replays the onboarding screens (app/app-guide.tsx); the account's
+              completion record is not changed. Not in a release build whose
+              onboarding artwork isn't approved. */}
+          {ONBOARDING_AVAILABLE ? (
+            <Pressable
+              onPress={() => router.push('/app-guide')}
+              style={({ pressed }) => [styles.navRow, styles.listRowBorder, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="App Guide, explore CacheCase’s features and how to use them"
+              testID="dashboard-app-guide">
+              <View style={styles.iconTile}>
+                <IconSymbol name="rectangle.stack.fill" size={18} color={DASH.gold} />
+              </View>
+              <View style={styles.navRowText}>
+                <Text style={styles.navRowTitle}>App Guide</Text>
+                <Text style={styles.navRowDetail}>Explore CacheCase’s features and how to use them.</Text>
+              </View>
+              <IconSymbol name="chevron.right" size={13} color={DASH.textTertiary} />
+            </Pressable>
+          ) : null}
         </View>
         {/* ── Support & Contact ── */}
         <SectionHeader icon="paperplane.fill" title="Support & Contact" />

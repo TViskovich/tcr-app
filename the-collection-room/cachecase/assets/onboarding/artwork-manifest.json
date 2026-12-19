@@ -1,0 +1,35 @@
+{
+  "about": "Every image and product name the onboarding walkthrough shows, with its release status. Source: the CacheCase onboarding design export (Figma Make), reviewed 2026-12-18. 'placeholder' = shows third-party characters, brands or a real athlete and must be replaced; 'review' = kept temporarily for visual fidelity (LEGO cowgirl), must be replaced or approved; 'clear' = no third-party content identified. Release builds refuse to build while any entry is not 'clear' (scripts/deploy/onboarding-artwork-gate.cjs), and release binaries never show onboarding with such entries (lib/onboarding/artwork-status.ts). Only change a status after the artwork or wording is approved.",
+  "reviewedOn": "2026-12-18",
+  "artwork": [
+    { "id": "cardDunk", "file": "original/card-dunk.jpg", "status": "clear", "usedOn": ["welcome"] },
+    { "id": "cardHoops", "file": "original/card-hoops.jpg", "status": "placeholder", "usedOn": ["welcome"], "concern": "Nike swoosh on a #22 jersey; suggests a real player" },
+    { "id": "cardBatter", "file": "original/card-batter.jpg", "status": "placeholder", "usedOn": ["welcome", "showcase"], "concern": "Los Angeles Dodgers jersey with #17; suggests a real player" },
+    { "id": "comicBatman", "file": "original/comic-batman.jpg", "status": "placeholder", "usedOn": ["welcome", "showcase"], "concern": "DC Comics' Batman and the 'Absolute Batman' title" },
+    { "id": "statueHero", "file": "original/statue-hero.jpg", "status": "placeholder", "usedOn": ["welcome", "showcase"], "concern": "Superman-like hero: cape, pose and eagle base kept, emblem replaced with CC" },
+    { "id": "carousel", "file": "original/carousel.jpg", "status": "placeholder", "usedOn": ["welcome", "showcase"], "concern": "Disney's Mickey Mouse" },
+    { "id": "sneaker", "file": "original/sneaker.jpg", "status": "clear", "usedOn": ["welcome"] },
+    { "id": "minifig", "file": "original/minifig.jpg", "status": "review", "usedOn": ["welcome", "showcase"], "concern": "LEGO minifigure (trademarked shape); a real LEGO product" },
+    { "id": "comicTurtle", "file": "original/comic-turtle.jpg", "status": "placeholder", "usedOn": ["welcome"], "concern": "Teenage Mutant Ninja Turtles character with a Marvel Comics logo" },
+    { "id": "wordmark", "file": "original/wordmark.png", "status": "clear", "usedOn": ["welcome"], "note": "CacheCase's own mark; differs from assets/brand/cachecase-primary.png" },
+    { "id": "uploadProfile", "file": "original/upload-profile.webp", "status": "clear", "usedOn": ["upload"] },
+    { "id": "minifigHero", "file": "original/minifig-hero.jpg", "status": "review", "usedOn": ["upload"], "concern": "LEGO minifigure (trademarked shape); a real LEGO product" },
+    { "id": "cowgirlLasso", "file": "original/cowgirl-lasso.jpg", "status": "review", "usedOn": ["upload"], "concern": "LEGO minifigure (trademarked shape); a real LEGO product" },
+    { "id": "cowgirlCloseup", "file": "original/cowgirl-closeup.jpg", "status": "review", "usedOn": ["upload"], "concern": "LEGO minifigure (trademarked shape); a real LEGO product" },
+    { "id": "galleryLego", "file": "original/gallery-lego.webp", "status": "review", "usedOn": ["collections"], "concern": "LEGO minifigure (trademarked shape); a real LEGO product" },
+    { "id": "sportsHoloBatter", "file": "derived/sports-holo-batter.png", "status": "clear", "usedOn": ["collections", "showcase"], "source": "original/gallery-sports.webp, x 0, 267×371" },
+    { "id": "sportsDunk", "file": "derived/sports-dunk.png", "status": "clear", "usedOn": ["collections", "showcase"], "source": "original/gallery-sports.webp, x 267, 266×371" },
+    { "id": "sportsDodgers", "file": "derived/sports-dodgers.png", "status": "placeholder", "usedOn": ["collections"], "concern": "Los Angeles Dodgers jersey with #17; suggests a real player", "source": "original/gallery-sports.webp, x 533, 267×371" },
+    { "id": "tradingDragon", "file": "derived/trading-dragon.png", "status": "placeholder", "usedOn": ["collections", "showcase"], "concern": "Pokémon's Charizard", "source": "original/gallery-trading.webp, x 0, 267×369" },
+    { "id": "tradingFighter", "file": "derived/trading-fighter.png", "status": "placeholder", "usedOn": ["collections"], "concern": "Pokémon's Lucario", "source": "original/gallery-trading.webp, x 267, 266×369" },
+    { "id": "tradingPortrait", "file": "derived/trading-portrait.png", "status": "placeholder", "usedOn": ["collections"], "concern": "JoJo's Bizarre Adventure's Jotaro Kujo", "source": "original/gallery-trading.webp, x 533, 267×369" },
+    { "id": "showcaseHeader", "file": "derived/showcase-header.png", "status": "clear", "usedOn": ["showcase"], "source": "original/showcase-profile.webp, y 0, 800×190" },
+    { "id": "showcaseHoops", "file": "derived/showcase-hoops.png", "status": "placeholder", "usedOn": ["showcase"], "concern": "#22 basketball player; suggests a real player (a different render from card-hoops.jpg, only in the composite)", "source": "original/showcase-profile.webp, x 267 y 190, 266×373" }
+  ],
+  "copy": [
+    { "id": "legoGalleryTitle", "text": "Lego", "status": "review", "usedOn": ["collections", "upload"], "concern": "LEGO trademark: the Collections gallery title and the Upload screen's 'Featured in' value" },
+    { "id": "legoBrand", "text": "LEGO", "status": "review", "usedOn": ["upload"], "concern": "LEGO trademark: Brand / Manufacturer value" },
+    { "id": "legoSeries", "text": "Series 8", "status": "review", "usedOn": ["upload"], "concern": "Names a real LEGO Minifigures series" },
+    { "id": "legoCharacter", "text": "Cowgirl", "status": "review", "usedOn": ["upload"], "concern": "Names the LEGO Series 8 character" }
+  ]
+}

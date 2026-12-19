@@ -11,12 +11,14 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "check:app-permissions": "node scripts/deploy/check-app-permissions.mjs",
+    "check:onboarding-artwork": "node scripts/deploy/check-onboarding-artwork.mjs",
     "check:function-jwt": "node scripts/deploy/check-function-jwt.mjs",
     "check:server-keys": "node scripts/deploy/check-server-key-usage.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-masked-view/masked-view": "0.3.2",
     "@supabase/supabase-js": "^2.108.2",
     "expo": "~57.0.31",
     "expo-constants": "~57.0.19",

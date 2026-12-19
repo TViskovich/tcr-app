@@ -15,6 +15,9 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { useUnreadMessages } from '@/hooks/use-unread-messages';
 import { GlobalFloatingTabBar } from '@/components/navigation/global-floating-tab-bar';
 import { MessageBadgeContext } from '@/lib/message-badge-context';
+import { ONBOARDING_AVAILABLE } from '@/lib/onboarding/available';
+import { useIntroGate } from '@/lib/onboarding/intro-gate';
+import { introAllowed } from '@/lib/onboarding/intro-record';
 import { FloatingBarAllowedProvider } from '@/lib/floating-tab-bar-layout';
 import { TabVisibilityProvider } from '@/lib/tab-visibility-context';
 
@@ -83,6 +86,16 @@ function RootLayoutNav() {
   const policyRequired = !!session && lifecycleStatus === 'policy_required';
   const onAcknowledgeScreen = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'acknowledge';
   const onPolicyReader = (segments as string[])[0] === 'account' && (segments as string[])[1] === 'policy';
+  // Introduction (app/onboarding.tsx): once per account, after a new
+  // account's first sign-in — considered only once every check above has
+  // passed (lib/onboarding/intro-record.ts introAllowed), so it can never get
+  // ahead of recovery, deletion, suspension or a policy acknowledgment.
+  // Never in a release build whose onboarding artwork isn't approved. The App
+  // Guide (app/app-guide.tsx) is the Dashboard's replay of the same screens.
+  const introEnabled = introAllowed({ signedIn: !!session, recoveryHold: held, lifecycle: lifecycleStatus });
+  const intro = useIntroGate(session?.user, introEnabled);
+  const onIntroScreen = (segments as string[])[0] === 'onboarding';
+  const onGuideScreen = (segments as string[])[0] === 'app-guide';
 
   // Single authoritative unread-DM-message source for the whole
   // authenticated session — mounted here (above both <Stack> and
@@ -134,8 +147,21 @@ function RootLayoutNav() {
       }
       return;
     }
+    if (intro === 'checking') return;
+    if (intro === 'show') {
+      if (!onIntroScreen) {
+        if (router.canDismiss()) router.dismissAll();
+        router.replace('/onboarding');
+      }
+      return;
+    }
+    // Finished or skipped (or not this account's to see): into the app.
+    if (onIntroScreen) {
+      router.replace('/(tabs)');
+      return;
+    }
     if (inAuthGroup || onPendingScreen || onSuspendedScreen || onAcknowledgeScreen) router.replace('/(tabs)');
-  }, [session, loading, held, onResetScreen, inAuthGroup, lifecycleChecking, lifecycleUnknown, accountHidden, onPendingScreen,
+  }, [session, loading, intro, onIntroScreen, held, onResetScreen, inAuthGroup, lifecycleChecking, lifecycleUnknown, accountHidden, onPendingScreen,
       accountSuspended, onSuspendedScreen, onDeleteScreen, policyRequired, onAcknowledgeScreen, onPolicyReader, router]);
 
   // The floating tab bars are part of the app only while the app itself is
@@ -143,7 +169,11 @@ function RootLayoutNav() {
   // (lib/floating-tab-bar-layout.tsx) — e.g. Delete Account, reachable from
   // the Account Suspended screen, where no bar is shown.
   const floatingBarAllowed =
-    !!session && !held && !inAuthGroup && !accountHidden && !accountSuspended && !policyRequired && !lifecycleChecking && !lifecycleUnknown && !onPendingScreen;
+    !!session && !held && !inAuthGroup && !accountHidden && !accountSuspended && !policyRequired && !lifecycleChecking && !lifecycleUnknown && !onPendingScreen &&
+    !onIntroScreen && !onGuideScreen && intro !== 'show';
+  // Account confirmed active, introduction not yet decided (or about to be
+  // opened): hold the app back so it doesn't paint for a frame first.
+  const introPending = introEnabled && (intro === 'checking' || (intro === 'show' && !onIntroScreen));
 
   // Withhold the route tree until the initial session restore resolves —
   // otherwise (auth) or (tabs) can paint for a frame before the redirect
@@ -214,11 +244,17 @@ function RootLayoutNav() {
             <Stack.Screen name="account/pending" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="account/suspended" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="account/acknowledge" options={{ headerShown: false, gestureEnabled: false }} />
+            {/* Onboarding — unreachable in a release build whose artwork isn't
+                approved (lib/onboarding/available.ts). */}
+            <Stack.Protected guard={ONBOARDING_AVAILABLE}>
+              <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false, animation: 'fade' }} />
+              <Stack.Screen name="app-guide" options={{ headerShown: false }} />
+            </Stack.Protected>
           </Stack>
           {floatingBarAllowed ? <GlobalFloatingTabBar /> : null}
           {/* Until the account's state is known, nothing of the app shows —
               a pending collector never sees it flash. */}
-          {lifecycleChecking && !held ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} /> : null}
+          {(lifecycleChecking && !held) || introPending ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} /> : null}
           {lifecycleUnknown && !held ? <AccountStatusUnknown /> : null}
           {/* After a permanent deletion from this device, once signed out. */}
           {!session && deletionNotice ? <DeletionNoticeScreen notice={deletionNotice} /> : null}

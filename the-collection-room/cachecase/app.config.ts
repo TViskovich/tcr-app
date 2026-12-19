@@ -13,6 +13,12 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 const APP_VARIANT = process.env.APP_VARIANT;
 
 export default ({ config }: ConfigContext): ExpoConfig => {
+  // Production and preview builds stop here while the onboarding walkthrough
+  // still carries unapproved placeholder artwork (assets/onboarding/
+  // artwork-manifest.json). Development and simulator runs are unaffected.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require('./scripts/deploy/onboarding-artwork-gate.cjs').assertOnboardingArtworkReleasable(process.env);
+
   if (APP_VARIANT === 'development') {
     return {
       ...config,
