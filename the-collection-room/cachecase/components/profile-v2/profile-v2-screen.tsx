@@ -6,6 +6,7 @@ import {
   type AlertButton,
   BackHandler,
   KeyboardAvoidingView,
+  type LayoutChangeEvent,
   Platform,
   Pressable,
   RefreshControl,
@@ -17,7 +18,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -94,6 +95,7 @@ import {
   type ProfileImageKind,
 } from '@/lib/storage';
 import { registerScrollToTop } from '@/lib/scroll-to-top';
+import { tabRevealOffset } from '@/lib/profile-tab-reveal';
 import {
   classifyStorageUploadFailure,
   ImageUploadFailure,
@@ -146,6 +148,11 @@ import { BETA_FEATURES } from '@/lib/beta-features';
 // in components/navigation/global-floating-tab-bar.tsx) — Edit Mode's
 // auto-scroll treats the bar's top edge as the bottom of the visible area.
 const FLOATING_NAV_BOTTOM_GAP = 4;
+// Space below the page's last content, above the floating nav: the
+// ScrollView's paddingBottom is TAB_BAR_HEIGHT + insets.bottom + this. A tab
+// revealed on switch (lib/profile-tab-reveal.ts) ends the same distance
+// above the nav as the page's own end does.
+const CONTENT_END_CLEARANCE = 24;
 // Items tab render window: items mounted per step, and how close (pt) to
 // the end of the page scrolling must get before the next step mounts.
 const ITEMS_WINDOW_STEP = 120;
@@ -893,6 +900,8 @@ export function ProfileV2Screen({ userId }: Props) {
   function handleSectionChange(next: ProfileV2Section) {
     if (next !== section) {
       clampAfterSectionChangeRef.current = true;
+      revealAfterSectionChangeRef.current = true;
+      if (next === 'tagged') setTaggedEmptyState(false);
       exitReorder(); // Edit Mode belongs to the tab it was opened on
     }
     setSection(next);
@@ -925,6 +934,85 @@ export function ProfileV2Screen({ userId }: Props) {
     if (scrollYRef.current > maxY + 1) scrollRef.current?.scrollTo({ y: maxY, animated: false });
   }
 
+  // Tab reveal: the showcase above the tab row (identity card + Grails) is
+  // about a screen tall, so an unscrolled profile's tab body starts below
+  // the floating nav, and a switch only swaps the body. After a switch to a
+  // tab showing its empty state ("No tagged items yet", "No items yet" +
+  // Add First Item) or its load error, that body is scrolled into view by
+  // the least distance (lib/profile-tab-reveal.ts). A tab with content is
+  // never moved — browsing populated grids behaves exactly as before. Stays
+  // armed while the body settles (a loading skeleton turning into the empty
+  // state, the Grails above loading in) until the collector scrolls,
+  // switches again, leaves the screen, or starts editing.
+  const revealAfterSectionChangeRef = useRef(false);
+  // Reduce Motion: the reveal jumps instead of animating.
+  const reduceMotion = useReducedMotion();
+  // Whether the active tab is showing its empty state (or load error) —
+  // settled, not a loading placeholder (a skeleton grid, or a "No posts yet"
+  // shown before the posts arrive). Only then is it revealed; the reveal
+  // waits, armed, for it (see the effect below). Tagged reports its own; it
+  // mounts fresh on every switch to it, loading.
+  const [taggedEmptyState, setTaggedEmptyState] = useState(false);
+  const activeSectionEmpty =
+    section === 'posts'
+      ? (postsStatus === 'ok' || postsStatus === 'error') && profilePosts.length === 0
+      : section === 'collections'
+        ? !foldersLoading && folders.length === 0
+        : section === 'items'
+          ? !allItemsLoading && allItems.length === 0
+          : section === 'tagged'
+            ? taggedEmptyState
+            : false;
+  const activeSectionEmptyRef = useRef(activeSectionEmpty);
+  activeSectionEmptyRef.current = activeSectionEmpty;
+  const tabBodyTopRef = useRef(0);
+  const activeBodyRef = useRef<{ section: ProfileV2Section; y: number; height: number } | null>(null);
+  const revealFrameRef = useRef<number | null>(null);
+  function cancelTabReveal() {
+    revealAfterSectionChangeRef.current = false;
+    if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current);
+    revealFrameRef.current = null;
+  }
+  // Layout and content-size events of one pass arrive together; act once,
+  // on the next frame, with all of them in.
+  function scheduleTabReveal() {
+    if (!revealAfterSectionChangeRef.current || revealFrameRef.current !== null) return;
+    revealFrameRef.current = requestAnimationFrame(() => {
+      revealFrameRef.current = null;
+      revealActiveSection();
+    });
+  }
+  function revealActiveSection() {
+    if (!revealAfterSectionChangeRef.current || editMode || reorder || !activeSectionEmptyRef.current) return;
+    const body = activeBodyRef.current;
+    if (!body || body.section !== section) return;
+    const target = tabRevealOffset({
+      scrollY: scrollYRef.current,
+      viewportHeight: viewportHeightRef.current,
+      contentHeight: contentHeightRef.current,
+      bodyTop: tabBodyTopRef.current + body.y,
+      bodyHeight: body.height,
+      pinnedTop: tabRowHeightRef.current,
+      navTop: windowHeight - insets.bottom - FLOATING_NAV_BOTTOM_GAP - TAB_BAR_HEIGHT - scrollViewTopRef.current,
+      clearance: CONTENT_END_CLEARANCE - FLOATING_NAV_BOTTOM_GAP,
+    });
+    if (target !== null) scrollRef.current?.scrollTo({ y: target, animated: !reduceMotion });
+  }
+  // onLayout for each tab body's own wrapper — a hidden (display: 'none')
+  // or newly mounted body lays out again when it becomes the active one, so
+  // every switch reports the new body's real position and height.
+  const tabBodyLayout = (s: ProfileV2Section) => (e: LayoutChangeEvent) => {
+    if (s !== section) return;
+    activeBodyRef.current = { section: s, y: e.nativeEvent.layout.y, height: e.nativeEvent.layout.height };
+    scheduleTabReveal();
+  };
+  // The active tab settled on its empty state: reveal it now (its wrapper
+  // may not lay out again if the placeholder was the same height).
+  useEffect(() => {
+    if (activeSectionEmpty) scheduleTabReveal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scheduleTabReveal only reads refs
+  }, [activeSectionEmpty]);
+
   // Grails Divider Glow only animates while the Grails are on screen: the
   // showcase (this ScrollView's first child, which holds them) has a bottom
   // edge; once the page scrolls past it the glow pauses. State changes only
@@ -953,6 +1041,7 @@ export function ProfileV2Screen({ userId }: Props) {
   const [reorderDragActive, setReorderDragActive] = useState(false);
   function enterReorder(tab: 'collections' | 'items', activeId: string) {
     if (!isOwnProfile) return;
+    cancelTabReveal();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setReorder({ tab, activeId });
   }
@@ -1042,6 +1131,7 @@ export function ProfileV2Screen({ userId }: Props) {
   // isn't guaranteed to happen in between.
   useEffect(() => {
     setDetailsExpanded(false);
+    cancelTabReveal();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [userId]);
 
@@ -1049,7 +1139,14 @@ export function ProfileV2Screen({ userId }: Props) {
   // the top when it's tapped while already on this tab — see
   // lib/scroll-to-top.ts. Registered only while focused.
   useFocusEffect(
-    useCallback(() => registerScrollToTop('profile', () => scrollRef.current?.scrollTo({ y: 0, animated: true })), []),
+    useCallback(
+      () =>
+        registerScrollToTop('profile', () => {
+          cancelTabReveal();
+          scrollRef.current?.scrollTo({ y: 0, animated: true });
+        }),
+      [],
+    ),
   );
 
   // Screen-local, transient only (never persisted) — collapses again the
@@ -1059,7 +1156,10 @@ export function ProfileV2Screen({ userId }: Props) {
   // untouched by that.
   useFocusEffect(
     useCallback(() => {
-      return () => setDetailsExpanded(false);
+      return () => {
+        setDetailsExpanded(false);
+        cancelTabReveal();
+      };
     }, []),
   );
 
@@ -1815,6 +1915,7 @@ export function ProfileV2Screen({ userId }: Props) {
 
   function enterEdit() {
     if (!isOwnProfile) return;
+    cancelTabReveal();
     resetTextAndPreferenceDraftsFromProfile();
     setNewAvatarUri(null);
     setRemoveAvatar(false);
@@ -2622,7 +2723,7 @@ export function ProfileV2Screen({ userId }: Props) {
               <RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={PV2.actionPrimary} />
             ) : undefined
           }
-          contentContainerStyle={[styles.scroll, { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 24 }]}
+          contentContainerStyle={[styles.scroll, { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + CONTENT_END_CLEARANCE }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -2644,11 +2745,13 @@ export function ProfileV2Screen({ userId }: Props) {
           onContentSizeChange={(_w, h) => {
             contentHeightRef.current = h;
             clampScrollToContent(h);
+            scheduleTabReveal();
           }}
           // The user scrolled first — their position wins over a pending
           // tab-switch clamp.
           onScrollBeginDrag={() => {
             clampAfterSectionChangeRef.current = false;
+            cancelTabReveal();
           }}
           stickyHeaderIndices={[1]}
           scrollEnabled={!grailDragActive && !reorderDragActive}>
@@ -2969,7 +3072,13 @@ export function ProfileV2Screen({ userId }: Props) {
 
           {/* index 2 — selected tab body (or the edit form), scrolling
               underneath the sticky tab row above. */}
-          <View style={styles.tabBodyWrap}>
+          <View
+            style={styles.tabBodyWrap}
+            onLayout={(e) => {
+              // Where the tab body starts in the page (moves as the Grails above load).
+              tabBodyTopRef.current = e.nativeEvent.layout.y;
+              scheduleTabReveal();
+            }}>
           {editMode ? (
             /* ── Edit Mode (owner only — unreachable otherwise, since
                  enterEdit early-returns and nothing renders the trigger
@@ -3199,7 +3308,7 @@ export function ProfileV2Screen({ userId }: Props) {
                   screens: a one-item Tagged tab could scroll nearly a whole
                   screen of empty space. Items and Collections had already
                   been exempted for the same reason.) The ScrollView's own
-                  TAB_BAR_HEIGHT+insets.bottom+24 padding is the only space
+                  TAB_BAR_HEIGHT+insets.bottom+CONTENT_END_CLEARANCE padding is the only space
                   below the content — just enough to lift the last row clear
                   of the floating nav. A shorter tab's scroll offset is
                   clamped on switch (clampScrollToContent). */}
@@ -3230,7 +3339,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 {/* posts/collections/items stay mounted once visited and are
                     only hidden when inactive — see visitedSections. */}
                 {isSectionMounted('posts') && (
-                  <View style={section !== 'posts' && styles.hiddenSection}>
+                  <View style={section !== 'posts' && styles.hiddenSection} onLayout={tabBodyLayout('posts')}>
                     <ProfileV2Posts
                       posts={profilePosts}
                       currentUserId={currentUserId}
@@ -3249,7 +3358,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 )}
 
                 {isSectionMounted('collections') && (
-                  <View style={section !== 'collections' && styles.hiddenSection}>
+                  <View style={section !== 'collections' && styles.hiddenSection} onLayout={tabBodyLayout('collections')}>
                     {reorder?.tab === 'collections' && isOwnProfile ? (
                       <ProfileV2ReorderCollections
                         folders={folders}
@@ -3291,7 +3400,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 )}
 
                 {isSectionMounted('items') && (
-                  <View style={section !== 'items' && styles.hiddenSection}>
+                  <View style={section !== 'items' && styles.hiddenSection} onLayout={tabBodyLayout('items')}>
                     {reorder?.tab === 'items' && isOwnProfile ? (
                       <ProfileV2ReorderItems
                         items={allItems}
@@ -3328,12 +3437,15 @@ export function ProfileV2Screen({ userId }: Props) {
                     already uses for an item/collection tap — no parallel
                     navigation path. */}
                 {section === 'tagged' && showTaggedTab && !!currentUserId && (
-                  <ProfileV2Tagged
-                    userId={currentUserId}
-                    onPressItem={handleGrailItemPress}
-                    onPressFolder={handleGrailCollectionPress}
-                    onCardsChange={setTaggedCards}
-                  />
+                  <View onLayout={tabBodyLayout('tagged')}>
+                    <ProfileV2Tagged
+                      userId={currentUserId}
+                      onPressItem={handleGrailItemPress}
+                      onPressFolder={handleGrailCollectionPress}
+                      onCardsChange={setTaggedCards}
+                      onEmptyStateChange={setTaggedEmptyState}
+                    />
+                  </View>
                 )}
 
               </ProfileV2SectionPage>
