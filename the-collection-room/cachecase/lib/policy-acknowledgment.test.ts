@@ -23,7 +23,7 @@ test('a held account is sent to the acknowledgment screen; readers and Delete Ac
   assert.match(layout, /if \(policyRequired\) \{\s*if \(!onAcknowledgeScreen && !onPolicyReader && !onDeleteScreen\) \{\s*if \(router\.canDismiss\(\)\) router\.dismissAll\(\);\s*router\.replace\('\/account\/acknowledge'\);/);
   assert.match(layout, /<Stack\.Screen name="account\/acknowledge" options=\{\{ headerShown: false, gestureEnabled: false \}\} \/>/);
   // Back to the app once acknowledged.
-  assert.match(layout, /if \(inAuthGroup \|\| onPendingScreen \|\| onSuspendedScreen \|\| onAcknowledgeScreen\) router\.replace\('\/\(tabs\)'\);/);
+  assert.match(layout, /if \(inAuthGroup \|\| onPendingScreen \|\| onSuspendedScreen \|\| onAcknowledgeScreen\) router\.replace\(DEFAULT_LANDING\);/);
 });
 
 test('password recovery, pending deletion and suspension keep precedence over the policy gate', () => {

@@ -1,4 +1,4 @@
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,7 +14,7 @@ type Row = {
 };
 
 export default function SettingsScreen() {
-  const { signOut, session } = useAuth();
+  const { session } = useAuth();
   const router = useRouter();
   // Not scrollable — no scroll-hide effect, but still resets the shared
   // navbar to visible on focus.
@@ -27,17 +27,9 @@ export default function SettingsScreen() {
     router.push('/(tabs)/notifications');
   }
 
-  function handleSignOut() {
-    Alert.alert('Sign out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: signOut },
-    ]);
-  }
-
-  const rows: Row[] = [
-    { label: 'Activity', onPress: handleActivity },
-    { label: 'Sign Out', onPress: handleSignOut, destructive: true },
-  ];
+  // Sign Out lives only in the Dashboard (and on the account-restriction
+  // screens, which have no way to reach it).
+  const rows: Row[] = [{ label: 'Activity', onPress: handleActivity }];
 
   return (
     <>

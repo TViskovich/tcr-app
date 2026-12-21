@@ -34,7 +34,12 @@ import { DmItemAttachmentCard } from '@/components/conversation/dm-item-attachme
 import { GroupAvatar } from '@/components/conversation/group-avatar';
 import { CHAT } from '@/components/conversation/conversation-theme';
 import { MessageBubble } from '@/components/conversation/message-bubble';
-import { type PhotoFlowState, type PhotoSource, PhotoConfirmSheet } from '@/components/conversation/photo-confirm-sheet';
+import {
+  type PhotoFlowState,
+  type PhotoSendOutcome,
+  type PhotoSource,
+  PhotoConfirmSheet,
+} from '@/components/conversation/photo-confirm-sheet';
 import { ShareItemPicker } from '@/components/conversation/share-item-picker';
 import { TypingIndicator } from '@/components/conversation/typing-indicator';
 import { ItemPhotoViewerModal } from '@/components/item-detail/item-photo-viewer-modal';
@@ -50,6 +55,7 @@ import {
 } from '@/lib/dm-attachments';
 import { useMessageBadgeRefresh } from '@/lib/message-badge-context';
 import { dmImagePath, prepareDmImage, type PreparedDmImage, removeDmImage, uploadDmImage } from '@/lib/dm-images';
+import { classifyStorageUploadFailure } from '@/lib/upload-image-plan';
 import {
   attachmentColumns,
   type DmAttachmentInput,
@@ -1031,14 +1037,17 @@ export default function ConversationScreen() {
   //   3. definitive failure → best-effort object cleanup
   //      ambiguous ('pending') → never delete; the row may have committed
   // Draft handling matches handleSendItem: cleared only on sent/pending.
-  async function handleSendImage(image: PreparedDmImage, messageId: string): Promise<SendOutcome> {
+  // An upload failure is classified (lib/upload-image-plan.ts) so the sheet
+  // only blames the connection when the upload really never reached the
+  // server; a refused photo or server error says so instead.
+  async function handleSendImage(image: PreparedDmImage, messageId: string): Promise<PhotoSendOutcome> {
     if (!currentUserId || !convId || sendingRef.current || pendingSend) return 'skipped';
     const storagePath = dmImagePath(convId, messageId);
     try {
       await uploadDmImage(storagePath, image.uri);
     } catch (e) {
-      if (__DEV__) console.error('[Conversation] photo upload failed:', e);
-      return 'failed';
+      if (__DEV__) console.warn('[Conversation] photo upload failed:', e);
+      return { failed: classifyStorageUploadFailure(e) };
     }
     const body = newMessage.trim() || null;
     const outcome = await performSend(messageId, body, {

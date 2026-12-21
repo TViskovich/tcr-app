@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   type AlertButton,
   BackHandler,
   KeyboardAvoidingView,
+  type LayoutChangeEvent,
   Platform,
   Pressable,
   RefreshControl,
@@ -16,7 +18,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition, useReducedMotion } from 'react-native-reanimated';
 
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -93,6 +95,16 @@ import {
   type ProfileImageKind,
 } from '@/lib/storage';
 import { registerScrollToTop } from '@/lib/scroll-to-top';
+import { tabRevealOffset } from '@/lib/profile-tab-reveal';
+import {
+  classifyStorageUploadFailure,
+  ImageUploadFailure,
+  prepareFailureAlert,
+  PROFILE_PHOTO_RULES,
+  uploadFailureAlert,
+  UploadImagePrepareError,
+} from '@/lib/upload-image-plan';
+import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
 import { supabase } from '@/lib/supabase';
@@ -136,6 +148,11 @@ import { BETA_FEATURES } from '@/lib/beta-features';
 // in components/navigation/global-floating-tab-bar.tsx) — Edit Mode's
 // auto-scroll treats the bar's top edge as the bottom of the visible area.
 const FLOATING_NAV_BOTTOM_GAP = 4;
+// Space below the page's last content, above the floating nav: the
+// ScrollView's paddingBottom is TAB_BAR_HEIGHT + insets.bottom + this. A tab
+// revealed on switch (lib/profile-tab-reveal.ts) ends the same distance
+// above the nav as the page's own end does.
+const CONTENT_END_CLEARANCE = 24;
 // Items tab render window: items mounted per step, and how close (pt) to
 // the end of the page scrolling must get before the next step mounts.
 const ITEMS_WINDOW_STEP = 120;
@@ -159,6 +176,10 @@ const PREVIEW_PREFETCH_LIMIT = 6;
 // above the identity card (publicBackRow), so there's no public-viewer
 // branch for this flag to interact with.
 const SHOW_OWNER_SAVED_ICON = false;
+
+// How long the "Profile saved" confirmation stays up after an Edit Profile
+// save.
+const SAVED_NOTICE_MS = 2200;
 
 // TEMP (Profile V3 cleanup pass) — the Edit Profile form's Hero Theme
 // label + swatch picker are hidden from the rendered UI while this
@@ -413,7 +434,7 @@ type Props = {
 // renders this directly). isOwnProfile is derived here, not passed in,
 // so it can never disagree with the actual signed-in session.
 export function ProfileV2Screen({ userId }: Props) {
-  const { session, signOut } = useAuth();
+  const { session } = useAuth();
   const currentUserId = session?.user?.id;
   // Same identity the signed-image hooks below already key their own
   // caches by — reused here only to build each warmed image's stable
@@ -879,6 +900,8 @@ export function ProfileV2Screen({ userId }: Props) {
   function handleSectionChange(next: ProfileV2Section) {
     if (next !== section) {
       clampAfterSectionChangeRef.current = true;
+      revealAfterSectionChangeRef.current = true;
+      if (next === 'tagged') setTaggedEmptyState(false);
       exitReorder(); // Edit Mode belongs to the tab it was opened on
     }
     setSection(next);
@@ -911,6 +934,85 @@ export function ProfileV2Screen({ userId }: Props) {
     if (scrollYRef.current > maxY + 1) scrollRef.current?.scrollTo({ y: maxY, animated: false });
   }
 
+  // Tab reveal: the showcase above the tab row (identity card + Grails) is
+  // about a screen tall, so an unscrolled profile's tab body starts below
+  // the floating nav, and a switch only swaps the body. After a switch to a
+  // tab showing its empty state ("No tagged items yet", "No items yet" +
+  // Add First Item) or its load error, that body is scrolled into view by
+  // the least distance (lib/profile-tab-reveal.ts). A tab with content is
+  // never moved — browsing populated grids behaves exactly as before. Stays
+  // armed while the body settles (a loading skeleton turning into the empty
+  // state, the Grails above loading in) until the collector scrolls,
+  // switches again, leaves the screen, or starts editing.
+  const revealAfterSectionChangeRef = useRef(false);
+  // Reduce Motion: the reveal jumps instead of animating.
+  const reduceMotion = useReducedMotion();
+  // Whether the active tab is showing its empty state (or load error) —
+  // settled, not a loading placeholder (a skeleton grid, or a "No posts yet"
+  // shown before the posts arrive). Only then is it revealed; the reveal
+  // waits, armed, for it (see the effect below). Tagged reports its own; it
+  // mounts fresh on every switch to it, loading.
+  const [taggedEmptyState, setTaggedEmptyState] = useState(false);
+  const activeSectionEmpty =
+    section === 'posts'
+      ? (postsStatus === 'ok' || postsStatus === 'error') && profilePosts.length === 0
+      : section === 'collections'
+        ? !foldersLoading && folders.length === 0
+        : section === 'items'
+          ? !allItemsLoading && allItems.length === 0
+          : section === 'tagged'
+            ? taggedEmptyState
+            : false;
+  const activeSectionEmptyRef = useRef(activeSectionEmpty);
+  activeSectionEmptyRef.current = activeSectionEmpty;
+  const tabBodyTopRef = useRef(0);
+  const activeBodyRef = useRef<{ section: ProfileV2Section; y: number; height: number } | null>(null);
+  const revealFrameRef = useRef<number | null>(null);
+  function cancelTabReveal() {
+    revealAfterSectionChangeRef.current = false;
+    if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current);
+    revealFrameRef.current = null;
+  }
+  // Layout and content-size events of one pass arrive together; act once,
+  // on the next frame, with all of them in.
+  function scheduleTabReveal() {
+    if (!revealAfterSectionChangeRef.current || revealFrameRef.current !== null) return;
+    revealFrameRef.current = requestAnimationFrame(() => {
+      revealFrameRef.current = null;
+      revealActiveSection();
+    });
+  }
+  function revealActiveSection() {
+    if (!revealAfterSectionChangeRef.current || editMode || reorder || !activeSectionEmptyRef.current) return;
+    const body = activeBodyRef.current;
+    if (!body || body.section !== section) return;
+    const target = tabRevealOffset({
+      scrollY: scrollYRef.current,
+      viewportHeight: viewportHeightRef.current,
+      contentHeight: contentHeightRef.current,
+      bodyTop: tabBodyTopRef.current + body.y,
+      bodyHeight: body.height,
+      pinnedTop: tabRowHeightRef.current,
+      navTop: windowHeight - insets.bottom - FLOATING_NAV_BOTTOM_GAP - TAB_BAR_HEIGHT - scrollViewTopRef.current,
+      clearance: CONTENT_END_CLEARANCE - FLOATING_NAV_BOTTOM_GAP,
+    });
+    if (target !== null) scrollRef.current?.scrollTo({ y: target, animated: !reduceMotion });
+  }
+  // onLayout for each tab body's own wrapper — a hidden (display: 'none')
+  // or newly mounted body lays out again when it becomes the active one, so
+  // every switch reports the new body's real position and height.
+  const tabBodyLayout = (s: ProfileV2Section) => (e: LayoutChangeEvent) => {
+    if (s !== section) return;
+    activeBodyRef.current = { section: s, y: e.nativeEvent.layout.y, height: e.nativeEvent.layout.height };
+    scheduleTabReveal();
+  };
+  // The active tab settled on its empty state: reveal it now (its wrapper
+  // may not lay out again if the placeholder was the same height).
+  useEffect(() => {
+    if (activeSectionEmpty) scheduleTabReveal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scheduleTabReveal only reads refs
+  }, [activeSectionEmpty]);
+
   // Grails Divider Glow only animates while the Grails are on screen: the
   // showcase (this ScrollView's first child, which holds them) has a bottom
   // edge; once the page scrolls past it the glow pauses. State changes only
@@ -939,6 +1041,7 @@ export function ProfileV2Screen({ userId }: Props) {
   const [reorderDragActive, setReorderDragActive] = useState(false);
   function enterReorder(tab: 'collections' | 'items', activeId: string) {
     if (!isOwnProfile) return;
+    cancelTabReveal();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setReorder({ tab, activeId });
   }
@@ -1028,6 +1131,7 @@ export function ProfileV2Screen({ userId }: Props) {
   // isn't guaranteed to happen in between.
   useEffect(() => {
     setDetailsExpanded(false);
+    cancelTabReveal();
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [userId]);
 
@@ -1035,7 +1139,14 @@ export function ProfileV2Screen({ userId }: Props) {
   // the top when it's tapped while already on this tab — see
   // lib/scroll-to-top.ts. Registered only while focused.
   useFocusEffect(
-    useCallback(() => registerScrollToTop('profile', () => scrollRef.current?.scrollTo({ y: 0, animated: true })), []),
+    useCallback(
+      () =>
+        registerScrollToTop('profile', () => {
+          cancelTabReveal();
+          scrollRef.current?.scrollTo({ y: 0, animated: true });
+        }),
+      [],
+    ),
   );
 
   // Screen-local, transient only (never persisted) — collapses again the
@@ -1045,7 +1156,10 @@ export function ProfileV2Screen({ userId }: Props) {
   // untouched by that.
   useFocusEffect(
     useCallback(() => {
-      return () => setDetailsExpanded(false);
+      return () => {
+        setDetailsExpanded(false);
+        cancelTabReveal();
+      };
     }, []),
   );
 
@@ -1112,6 +1226,15 @@ export function ProfileV2Screen({ userId }: Props) {
   // updates. This ref is set the instant handleSave starts, before any
   // await, so a second call in the same tick is rejected immediately.
   const savingRef = useRef(false);
+  // "Profile saved" confirmation after an Edit Profile save (see
+  // handleEditProfileSave). Each save bumps the key, which restarts the
+  // timer below; 0 = hidden. Failures keep using handleSave's own alerts.
+  const [savedNoticeKey, setSavedNoticeKey] = useState(0);
+  useEffect(() => {
+    if (!savedNoticeKey) return;
+    const timer = setTimeout(() => setSavedNoticeKey(0), SAVED_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [savedNoticeKey]);
   // Profile fields an admin has cleared and locked (lib/profile-moderation.ts).
   // Own profile only; the server enforces the lock — this just keeps the
   // editor from offering or sending a change it would refuse.
@@ -1562,20 +1685,6 @@ export function ProfileV2Screen({ userId }: Props) {
     router.push({ pathname: '/item/new', params: { folderId: folder.id, folderName: folder.name } });
   }
 
-  // Same confirm-then-signOut pattern as app/settings.tsx's own "Sign Out"
-  // row — reuses the exact same useAuth().signOut() (lib/auth.tsx), never a
-  // second Supabase sign-out path. signOut() itself is what triggers the
-  // existing app-wide onAuthStateChange listener, which is what already
-  // purges the outgoing identity's persisted signed-URL cache
-  // (lib/persisted-signed-url-cache.ts) — nothing extra needed here for
-  // that to happen.
-  function handleLogoutPress() {
-    Alert.alert('Log Out', 'Are you sure you want to log out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Log Out', style: 'destructive', onPress: signOut },
-    ]);
-  }
-
   // Grail reorder (owner only): drag-to-reorder in Profile's reorder mode
   // (entered by long-pressing a Grail). Long-press a Grail again to lift it,
   // drag, release — GrailDragGrid hands back the full new order, saved here
@@ -1806,6 +1915,7 @@ export function ProfileV2Screen({ userId }: Props) {
 
   function enterEdit() {
     if (!isOwnProfile) return;
+    cancelTabReveal();
     resetTextAndPreferenceDraftsFromProfile();
     setNewAvatarUri(null);
     setRemoveAvatar(false);
@@ -1942,7 +2052,7 @@ export function ProfileV2Screen({ userId }: Props) {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return null;
-    return result.assets[0].uri;
+    return prepareProfilePhoto(result.assets[0]);
   }
 
   async function pickAvatarFromLibrary(): Promise<string | null> {
@@ -1958,7 +2068,23 @@ export function ProfileV2Screen({ userId }: Props) {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return null;
-    return result.assets[0].uri;
+    return prepareProfilePhoto(result.assets[0]);
+  }
+
+  // Sizes the picked photo for upload (lib/upload-images.ts — at most
+  // 1440px, JPEG unless it's already a JPEG/PNG/WebP within limits) before
+  // anything is staged or saved. A photo that can't be used is explained
+  // here and nothing changes: the current (or already-staged) photo stays.
+  async function prepareProfilePhoto(asset: ImagePicker.ImagePickerAsset): Promise<string | null> {
+    try {
+      const prepared = await prepareImageForUpload(asset, PROFILE_PHOTO_RULES);
+      return prepared.uri;
+    } catch (e: unknown) {
+      if (__DEV__) console.warn('[profile photo] preparation failed:', e);
+      const copy = prepareFailureAlert(e instanceof UploadImagePrepareError ? e.code : 'unreadable');
+      Alert.alert(copy.title, copy.message);
+      return null;
+    }
   }
 
   async function launchCamera() {
@@ -2190,7 +2316,7 @@ export function ProfileV2Screen({ userId }: Props) {
             avatarUrl = await uploadAvatar(avatarUriChoice, userId);
           } catch (uploadErr: unknown) {
             const detail = uploadErr instanceof Error ? uploadErr.message : 'unknown';
-            throw new Error(`Avatar upload failed: ${detail}`);
+            throw new ImageUploadFailure(classifyStorageUploadFailure(uploadErr), `Avatar upload failed: ${detail}`);
           }
           uploadedThisAttempt.push({ url: avatarUrl, kind: 'avatar' });
         } else if (avatarRemoveChoice) {
@@ -2205,7 +2331,7 @@ export function ProfileV2Screen({ userId }: Props) {
             heroUrl = await uploadHeroImage(newHeroUri, userId);
           } catch (uploadErr: unknown) {
             const detail = uploadErr instanceof Error ? uploadErr.message : 'unknown';
-            throw new Error(`Banner upload failed: ${detail}`);
+            throw new ImageUploadFailure(classifyStorageUploadFailure(uploadErr), `Banner upload failed: ${detail}`);
           }
           uploadedThisAttempt.push({ url: heroUrl, kind: 'hero' });
         } else if (removeHero && !heroLocked) {
@@ -2463,6 +2589,28 @@ export function ProfileV2Screen({ userId }: Props) {
 
       return await resolveAmbiguousUpdateOutcome();
     } catch (e: unknown) {
+      if (e instanceof ImageUploadFailure) {
+        // A photo upload failed before anything was saved: the profile row
+        // and its current photos are untouched. Edit Profile keeps every
+        // draft (photo included) for Save to retry; a direct avatar change
+        // has no Save to come back to, so it offers Try Again with the same
+        // photo instead of making the collector pick it again (not for a
+        // photo the server refused — the same photo would be refused again).
+        if (__DEV__) console.warn('[handleSave] photo upload failed:', e.kind, e.message);
+        const copy = uploadFailureAlert(e.kind, 'profile_photo');
+        const retryUri = directAvatar?.uri ?? null;
+        if (retryUri && e.kind !== 'rejected') {
+          Alert.alert(copy.title, copy.message, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Try Again', onPress: () => void persistDirectAvatarChange(retryUri, false) },
+          ]);
+        } else if (!directAvatar) {
+          Alert.alert(copy.title, `${copy.message} Your changes are still here.`);
+        } else {
+          Alert.alert(copy.title, copy.message);
+        }
+        return false;
+      }
       Alert.alert('Save failed', e instanceof Error ? e.message : 'Something went wrong.');
       return false;
     } finally {
@@ -2487,8 +2635,17 @@ export function ProfileV2Screen({ userId }: Props) {
   // here, which is what routes handleSave into reading the staged
   // newAvatarUri/removeAvatar (and editForm/array/selectedTheme) state,
   // exactly as it did before the direct-avatar-save refactor.
-  function handleEditProfileSave() {
-    return handleSave();
+  // On success, a brief "Profile saved" confirmation (and a screen-reader
+  // announcement); handleSave has already closed Edit Profile by then. A
+  // refused or failed save (validation, upload, server) shows handleSave's
+  // own alert and leaves edit mode open with every draft value intact.
+  async function handleEditProfileSave() {
+    const ok = await handleSave();
+    if (ok) {
+      setSavedNoticeKey((k) => k + 1);
+      AccessibilityInfo.announceForAccessibility('Profile saved');
+    }
+    return ok;
   }
 
   const avatarUri = removeAvatar ? null : (newAvatarUri ?? profile?.avatar_url ?? null);
@@ -2546,6 +2703,18 @@ export function ProfileV2Screen({ userId }: Props) {
           must always resolve to the tab row — see that prop's own
           comment). */}
       <PrivateImageWarmup entries={boundedPreviewWarmupEntries} />
+      {savedNoticeKey ? (
+        <Animated.View
+          key={savedNoticeKey}
+          entering={FadeIn.duration(180)}
+          exiting={FadeOut.duration(220)}
+          pointerEvents="none"
+          style={[styles.savedNotice, { top: insets.top + 8 }]}
+          testID="profile-saved-notice">
+          <IconSymbol name="checkmark.circle.fill" size={16} color={PV2.statusPositive} accessible={false} />
+          <Text style={styles.savedNoticeText}>Profile saved</Text>
+        </Animated.View>
+      ) : null}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView
           ref={scrollRef}
@@ -2554,7 +2723,7 @@ export function ProfileV2Screen({ userId }: Props) {
               <RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={PV2.actionPrimary} />
             ) : undefined
           }
-          contentContainerStyle={[styles.scroll, { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 24 }]}
+          contentContainerStyle={[styles.scroll, { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + CONTENT_END_CLEARANCE }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -2576,11 +2745,13 @@ export function ProfileV2Screen({ userId }: Props) {
           onContentSizeChange={(_w, h) => {
             contentHeightRef.current = h;
             clampScrollToContent(h);
+            scheduleTabReveal();
           }}
           // The user scrolled first — their position wins over a pending
           // tab-switch clamp.
           onScrollBeginDrag={() => {
             clampAfterSectionChangeRef.current = false;
+            cancelTabReveal();
           }}
           stickyHeaderIndices={[1]}
           scrollEnabled={!grailDragActive && !reorderDragActive}>
@@ -2901,7 +3072,13 @@ export function ProfileV2Screen({ userId }: Props) {
 
           {/* index 2 — selected tab body (or the edit form), scrolling
               underneath the sticky tab row above. */}
-          <View style={styles.tabBodyWrap}>
+          <View
+            style={styles.tabBodyWrap}
+            onLayout={(e) => {
+              // Where the tab body starts in the page (moves as the Grails above load).
+              tabBodyTopRef.current = e.nativeEvent.layout.y;
+              scheduleTabReveal();
+            }}>
           {editMode ? (
             /* ── Edit Mode (owner only — unreachable otherwise, since
                  enterEdit early-returns and nothing renders the trigger
@@ -3089,18 +3266,31 @@ export function ProfileV2Screen({ userId }: Props) {
               )}
 
               {/* Always the last thing in this form, regardless of which
-                  optional sections above are currently shown/hidden — see
-                  handleLogoutPress above for the confirm-then-signOut
-                  behavior. Extra marginTop (well past fieldLabel's own 16)
-                  is deliberate, so this reads as a separate, standalone
-                  action rather than one more profile field. */}
+                  optional sections above are currently shown/hidden: a
+                  second Save at the end of the form, so a long edit doesn't
+                  need a scroll back up to the canvas's Save. Same handler
+                  (handleEditProfileSave) and so the same savingRef lock
+                  and `saving` state as that one — never a second save path,
+                  and never two saves at once. Log Out lives only in the
+                  Dashboard. Extra marginTop (well past fieldLabel's own 16)
+                  sets it apart from the fields above. */}
               <TouchableOpacity
-                style={styles.logoutButton}
-                onPress={handleLogoutPress}
+                style={[styles.editSaveButton, saving && styles.editSaveButtonBusy]}
+                onPress={handleEditProfileSave}
+                disabled={saving}
                 activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel="Log out">
-                <Text style={styles.logoutButtonText}>Log Out</Text>
+                accessibilityLabel={saving ? 'Saving profile' : 'Save profile'}
+                accessibilityState={{ disabled: saving, busy: saving }}
+                testID="profile-edit-save-button">
+                {saving ? (
+                  <View style={styles.editSaveBusyRow}>
+                    <ActivityIndicator size="small" color={PV2.actionPrimary} />
+                    <Text style={styles.editSaveButtonText}>Saving…</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.editSaveButtonText}>Save</Text>
+                )}
               </TouchableOpacity>
             </View>
           ) : (
@@ -3118,7 +3308,7 @@ export function ProfileV2Screen({ userId }: Props) {
                   screens: a one-item Tagged tab could scroll nearly a whole
                   screen of empty space. Items and Collections had already
                   been exempted for the same reason.) The ScrollView's own
-                  TAB_BAR_HEIGHT+insets.bottom+24 padding is the only space
+                  TAB_BAR_HEIGHT+insets.bottom+CONTENT_END_CLEARANCE padding is the only space
                   below the content — just enough to lift the last row clear
                   of the floating nav. A shorter tab's scroll offset is
                   clamped on switch (clampScrollToContent). */}
@@ -3149,7 +3339,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 {/* posts/collections/items stay mounted once visited and are
                     only hidden when inactive — see visitedSections. */}
                 {isSectionMounted('posts') && (
-                  <View style={section !== 'posts' && styles.hiddenSection}>
+                  <View style={section !== 'posts' && styles.hiddenSection} onLayout={tabBodyLayout('posts')}>
                     <ProfileV2Posts
                       posts={profilePosts}
                       currentUserId={currentUserId}
@@ -3168,7 +3358,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 )}
 
                 {isSectionMounted('collections') && (
-                  <View style={section !== 'collections' && styles.hiddenSection}>
+                  <View style={section !== 'collections' && styles.hiddenSection} onLayout={tabBodyLayout('collections')}>
                     {reorder?.tab === 'collections' && isOwnProfile ? (
                       <ProfileV2ReorderCollections
                         folders={folders}
@@ -3210,7 +3400,7 @@ export function ProfileV2Screen({ userId }: Props) {
                 )}
 
                 {isSectionMounted('items') && (
-                  <View style={section !== 'items' && styles.hiddenSection}>
+                  <View style={section !== 'items' && styles.hiddenSection} onLayout={tabBodyLayout('items')}>
                     {reorder?.tab === 'items' && isOwnProfile ? (
                       <ProfileV2ReorderItems
                         items={allItems}
@@ -3233,6 +3423,8 @@ export function ProfileV2Screen({ userId }: Props) {
                         isOwnProfile={isOwnProfile}
                         onLongPressItem={isOwnProfile ? (item) => enterReorder('items', item.id) : undefined}
                         renderLimit={itemsRenderLimit}
+                        // Owner only: Add Item, choosing its collection there.
+                        onAddItemPress={isOwnProfile ? () => router.push('/item/new') : undefined}
                       />
                     )}
                   </View>
@@ -3245,12 +3437,15 @@ export function ProfileV2Screen({ userId }: Props) {
                     already uses for an item/collection tap — no parallel
                     navigation path. */}
                 {section === 'tagged' && showTaggedTab && !!currentUserId && (
-                  <ProfileV2Tagged
-                    userId={currentUserId}
-                    onPressItem={handleGrailItemPress}
-                    onPressFolder={handleGrailCollectionPress}
-                    onCardsChange={setTaggedCards}
-                  />
+                  <View onLayout={tabBodyLayout('tagged')}>
+                    <ProfileV2Tagged
+                      userId={currentUserId}
+                      onPressItem={handleGrailItemPress}
+                      onPressFolder={handleGrailCollectionPress}
+                      onCardsChange={setTaggedCards}
+                      onEmptyStateChange={setTaggedEmptyState}
+                    />
+                  </View>
                 )}
 
               </ProfileV2SectionPage>
@@ -3344,7 +3539,7 @@ export function ProfileV2Screen({ userId }: Props) {
           }}
           onAddItem={() => {
             setShowAddMenu(false);
-            router.push({ pathname: '/item/new', params: { mode: 'preview' } });
+            router.push('/item/new');
           }}
           // Search Collections at the top of the owner's Add menu — every
           // one of their own collections, nested ones included.
@@ -3595,13 +3790,14 @@ const styles = StyleSheet.create({
     height: 100,
     paddingTop: 12,
   },
-  // Full-width row, same dark panel/border language as fieldInput above
-  // (not a solid red fill) — a restrained destructive action, not a loud
-  // one. marginTop is well past fieldLabel's own 16 specifically so this
-  // reads as a separated, standalone action below the real fields rather
-  // than one more of them. minHeight (not just padding) guarantees the
-  // ≥44px touch target regardless of the label's own line height.
-  logoutButton: {
+  // Edit Profile's bottom Save. Full-width row, same dark panel/border
+  // language as fieldInput above (the layout Log Out had); blue label, the
+  // theme's color for a normal action like save (red is for destructive
+  // ones). marginTop is well past fieldLabel's own
+  // 16 so this reads as the form's closing action rather than one more
+  // field. minHeight (not just padding) guarantees the ≥44px touch target
+  // regardless of the label's own line height.
+  editSaveButton: {
     marginTop: 40,
     minHeight: 44,
     borderRadius: 10,
@@ -3611,10 +3807,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  logoutButtonText: {
+  editSaveButtonBusy: {
+    opacity: 0.7,
+  },
+  editSaveBusyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editSaveButtonText: {
     fontSize: 15,
     fontWeight: '600',
-    color: PV2.accent,
+    color: PV2.actionPrimary,
+  },
+  // "Profile saved" — shown briefly over the top of the profile after an
+  // Edit Profile save. Absolutely positioned and pointerEvents="none", so
+  // it never moves the content or catches a tap.
+  savedNotice: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: PV2.panelBorder,
+    backgroundColor: PV2.panel,
+  },
+  savedNoticeText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PV2.textPrimary,
   },
   themeRow: {
     flexDirection: 'row',

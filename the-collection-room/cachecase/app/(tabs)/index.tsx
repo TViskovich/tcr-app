@@ -97,11 +97,11 @@ async function queryFeed(currentUserId: string | undefined, page: number, signal
 
 // Home's three tabs. The internal keys predate the current labels and are
 // kept as-is so every existing feedMode check keeps working: 'for-you' is
-// the Stack (social posts) feed, 'following' the Arrivals (recently added
+// the Feed (social posts) tab, 'following' the Arrivals (recently added
 // items) grid, and 'messages' the DM inbox.
 type FeedMode = 'for-you' | 'following' | 'messages';
 const HOME_TABS: { key: FeedMode; label: string }[] = [
-  { key: 'for-you', label: 'Stack' },
+  { key: 'for-you', label: 'Feed' },
   { key: 'following', label: 'Arrivals' },
   { key: 'messages', label: 'Messages' },
 ];

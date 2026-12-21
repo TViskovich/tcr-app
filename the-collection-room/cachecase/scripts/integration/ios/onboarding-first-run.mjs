@@ -1,8 +1,8 @@
 // Onboarding after first sign-in, on the iOS Simulator (native build) against
 // the LOCAL Supabase stack: a new temporary account signs in through the real
 // Log In screen → the introduction opens (with Skip, not Log In) → finishing
-// records completion on the account → an app restart goes straight into the
-// app → Dashboard → App Guide replays it (with Close) and returns to the
+// records completion on the account and lands on the collector's own Profile
+// (DEFAULT_LANDING) → an app restart goes straight into the app → Dashboard → App Guide replays it (with Close) and returns to the
 // Dashboard without changing the record. Then runs onboarding-scroll-reset.mjs
 // against the App Guide while signed in, signs out and deletes the account.
 //
@@ -142,6 +142,24 @@ const install = () => evaluate(`(function () {
     hit.memoizedProps.onPress({ nativeEvent: {} });
     return 'ok';
   };
+  globalThis.__obHasText = function (text) {
+    var hit = false;
+    fibers(function (f) {
+      var c = f.memoizedProps && f.memoizedProps.children;
+      if (c === text || (Array.isArray(c) && c.every(function (x) { return typeof x === 'string'; }) && c.join('') === text)) { hit = true; return true; }
+      return false;
+    });
+    return hit;
+  };
+  // Expo Router's own idea of the current route (as location.pathname on web).
+  globalThis.__obPath = function () {
+    var mods = __r.getModules();
+    var entries = mods instanceof Map ? Array.from(mods.entries()) : Object.entries(mods);
+    for (var i = 0; i < entries.length; i++) {
+      if (/expo-router\\/build\\/global-state\\/store\\.js$/.test(entries[i][1].verboseName || '')) return __r(Number(entries[i][0])).store.getRouteInfo().pathname;
+    }
+    return null;
+  };
   globalThis.__obExitLabel = function () {
     var label = null;
     fibers(function (f) { if (f.memoizedProps && f.memoizedProps.testID === 'onboarding-exit' && f.memoizedProps.accessibilityLabel) { label = f.memoizedProps.accessibilityLabel; return true; } });
@@ -190,6 +208,13 @@ const onWelcome = async () => (await ids()).includes('onboarding-get-started');
 const inApp = async () => {
   const i = await ids();
   return !i.includes('onboarding-get-started') && !i.includes('onboarding-exit') && !i.includes('login-email-input') && !i.includes('onboarding-step-1');
+};
+// The default landing (lib/default-landing.ts): the collector's own Profile
+// tab ('/profile', showing the account's own @handle) — not the Feed ('/').
+const onOwnProfile = async () => {
+  const p = await evaluate('__obPath()');
+  if (p !== '/profile') return `on ${p}`;
+  return (await inApp()) && (await evaluate(`__obHasText(${JSON.stringify(`@${username}`)})`)) === true || `no @${username} on screen`;
 };
 const record = async (id) => (await admin.auth.admin.getUserById(id)).data.user?.user_metadata?.[KEY] ?? null;
 const open = (url) => execFileSync('xcrun', ['simctl', 'openurl', SIM, url]);
@@ -241,6 +266,9 @@ try {
   await walk('first run');
   await evaluate("__obPress('onboarding-finish')");
   await waitFor('finishing opens the app', inApp);
+  await waitFor('finishing lands on the collector’s own Profile', onOwnProfile);
+  await throughout('…and stays there', onOwnProfile);
+  await shot('1b-first-run-profile');
   await waitFor('completion recorded on the account', async () => (await record(userId))?.outcome === 'finished' || JSON.stringify(await record(userId)));
   const first = JSON.stringify(await record(userId));
 

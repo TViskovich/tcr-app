@@ -77,6 +77,14 @@ import { COMPACT_IMAGE_TIER, DETAIL_IMAGE_TIER } from '@/lib/image-tiers';
 import { folderCoverCacheKey, itemImageCacheKey } from '@/lib/private-image-cache-key';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
 import { deleteFolderCover, uploadFolderCover } from '@/lib/storage';
+import {
+  classifyStorageUploadFailure,
+  COLLECTION_COVER_RULES,
+  prepareFailureAlert,
+  uploadFailureAlert,
+  UploadImagePrepareError,
+} from '@/lib/upload-image-plan';
+import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages, prepareFolderShareImage } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
 import { supabase } from '@/lib/supabase';
@@ -1206,6 +1214,13 @@ export default function CollectionFolderScreen() {
     if (!adjustingCover || savingCover || !folder || !currentUserId) return;
     const source = adjustingCover;
     setAdjustingCover(null);
+    await saveCover(source, crop);
+  }
+
+  // Also the Try Again of a failed upload: the same photo and the same crop,
+  // so a failed upload never makes the collector pick and frame it again.
+  async function saveCover(source: NonNullable<typeof adjustingCover>, crop: FolderCoverCrop) {
+    if (savingCover || !folder || !currentUserId) return;
     setSavingCover(true);
     const previousUploadPath = folder.cover_source === 'upload' ? folder.cover_storage_path : null;
     try {
@@ -1221,7 +1236,27 @@ export default function CollectionFolderScreen() {
           await deleteFolderCover(previousUploadPath, currentUserId);
         }
       } else {
-        const uploaded = await uploadFolderCover(source.uri, currentUserId);
+        let uploaded;
+        try {
+          uploaded = await uploadFolderCover(source.uri, currentUserId);
+        } catch (uploadErr: unknown) {
+          // Nothing changed: the folder still has its current cover.
+          if (__DEV__) console.warn('[cover] upload failed:', uploadErr);
+          const kind = classifyStorageUploadFailure(uploadErr);
+          const copy = uploadFailureAlert(kind, 'cover');
+          // A refused photo would be refused again — no Try Again for it.
+          Alert.alert(
+            copy.title,
+            copy.message,
+            kind === 'rejected'
+              ? undefined
+              : [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Try Again', onPress: () => void saveCover(source, crop) },
+                ],
+          );
+          return;
+        }
         const updated = await applyCoverUpdate({
           cover_source: 'upload',
           cover_storage_path: uploaded.storagePath,
@@ -1237,7 +1272,8 @@ export default function CollectionFolderScreen() {
         }
       }
     } catch (e) {
-      Alert.alert('Upload failed', e instanceof Error ? e.message : 'Could not upload cover image.');
+      if (__DEV__) console.warn('[cover] save failed:', e);
+      Alert.alert('Cover not saved', 'Something went wrong saving your cover. Please try again.');
     } finally {
       setSavingCover(false);
     }
@@ -1305,7 +1341,21 @@ export default function CollectionFolderScreen() {
     });
     if (result.canceled || !result.assets[0]) return;
 
-    setAdjustingCover({ kind: 'library', uri: result.assets[0].uri });
+    // Sized for upload before framing (lib/upload-images.ts — at most 4096px
+    // long edge, aspect ratio kept, JPEG unless it's already a JPEG/PNG/WebP
+    // within limits), so the adjuster frames exactly the photo that will be
+    // uploaded. A photo that can't be used is explained here; the current
+    // cover is untouched.
+    let prepared;
+    try {
+      prepared = await prepareImageForUpload(result.assets[0], COLLECTION_COVER_RULES);
+    } catch (e: unknown) {
+      if (__DEV__) console.warn('[cover] preparation failed:', e);
+      const copy = prepareFailureAlert(e instanceof UploadImagePrepareError ? e.code : 'unreadable');
+      Alert.alert(copy.title, copy.message);
+      return;
+    }
+    setAdjustingCover({ kind: 'library', uri: prepared.uri });
   }
 
   async function handleRemoveCover() {
@@ -2068,7 +2118,12 @@ export default function CollectionFolderScreen() {
 
               <View style={styles.headerTopActions}>
                 {isOwner && (
-                  <Pressable onPress={addCard} hitSlop={10} style={styles.iconBtn}>
+                  <Pressable
+                    onPress={addCard}
+                    hitSlop={10}
+                    style={styles.iconBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add Item">
                     <IconSymbol name="plus" size={24} color={PV2.textPrimary} />
                   </Pressable>
                 )}
@@ -2253,7 +2308,12 @@ export default function CollectionFolderScreen() {
                     </Pressable>
                   )}
                   {isOwner && (
-                    <Pressable onPress={() => setShowAddMenu(true)} hitSlop={10} style={styles.iconBtn}>
+                    <Pressable
+                      onPress={() => setShowAddMenu(true)}
+                      hitSlop={10}
+                      style={styles.iconBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add">
                       <IconSymbol name="plus" size={24} color={PV2.textPrimary} />
                     </Pressable>
                   )}

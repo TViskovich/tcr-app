@@ -1,7 +1,7 @@
 import { DarkTheme, ThemeProvider, type Theme } from 'expo-router/react-navigation';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
@@ -11,6 +11,7 @@ import { AccountStatusUnknown } from '@/components/account/account-status-unknow
 import { DeletionNoticeScreen } from '@/components/account/deletion-notice-screen';
 import { AccountLifecycleProvider, useAccountLifecycle } from '@/lib/account-lifecycle';
 import { BETA_FEATURES } from '@/lib/beta-features';
+import { DEFAULT_LANDING, landingDue, nextLanding, type Landing } from '@/lib/default-landing';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { useUnreadMessages } from '@/hooks/use-unread-messages';
 import { GlobalFloatingTabBar } from '@/components/navigation/global-floating-tab-bar';
@@ -52,7 +53,12 @@ const CACHECASE_NAV_THEME: Theme = {
 function RootLayoutNav() {
   const { session, loading, recoveryHold } = useAuth();
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
+  // One-time launch landing (lib/default-landing.ts), per account per launch
+  // — so a session refresh, foregrounding or a later visit to the Feed never
+  // redirects again.
+  const [landing, setLanding] = useState<Landing>(null);
 
   const inAuthGroup = segments[0] === '(auth)';
   // Password recovery (lib/auth.tsx): a session created by verifying a
@@ -96,6 +102,16 @@ function RootLayoutNav() {
   const intro = useIntroGate(session?.user, introEnabled);
   const onIntroScreen = (segments as string[])[0] === 'onboarding';
   const onGuideScreen = (segments as string[])[0] === 'app-guide';
+
+  // The app itself is on screen: signed in, no recovery hold, no account
+  // gate showing or pending. Decides the launch landing the first time this
+  // is true for an account (React's adjust-state-while-rendering pattern).
+  const userId = session?.user?.id ?? null;
+  const appShown = !!session && !held && !inAuthGroup && !lifecycleChecking && !lifecycleUnknown && !accountHidden && !accountSuspended
+    && !policyRequired && !onPendingScreen && !onSuspendedScreen && !onAcknowledgeScreen;
+  const nextLandingState = nextLanding(landing, { userId, appShown, pathname });
+  if (nextLandingState !== landing) setLanding(nextLandingState);
+  const moveToLanding = landingDue(nextLandingState, userId, pathname);
 
   // Single authoritative unread-DM-message source for the whole
   // authenticated session — mounted here (above both <Stack> and
@@ -155,13 +171,16 @@ function RootLayoutNav() {
       }
       return;
     }
-    // Finished or skipped (or not this account's to see): into the app.
+    // Finished or skipped (or not this account's to see): into the app, on
+    // the default landing. The one-time launch move below acts only on the
+    // Feed's path, never on /onboarding, so this exit names it itself.
     if (onIntroScreen) {
-      router.replace('/(tabs)');
+      router.replace(DEFAULT_LANDING);
       return;
     }
-    if (inAuthGroup || onPendingScreen || onSuspendedScreen || onAcknowledgeScreen) router.replace('/(tabs)');
-  }, [session, loading, intro, onIntroScreen, held, onResetScreen, inAuthGroup, lifecycleChecking, lifecycleUnknown, accountHidden, onPendingScreen,
+    if (inAuthGroup || onPendingScreen || onSuspendedScreen || onAcknowledgeScreen) router.replace(DEFAULT_LANDING);
+    else if (moveToLanding) router.replace(DEFAULT_LANDING);
+  }, [session, loading, moveToLanding, intro, onIntroScreen, held, onResetScreen, inAuthGroup, lifecycleChecking, lifecycleUnknown, accountHidden, onPendingScreen,
       accountSuspended, onSuspendedScreen, onDeleteScreen, policyRequired, onAcknowledgeScreen, onPolicyReader, router]);
 
   // The floating tab bars are part of the app only while the app itself is
@@ -256,6 +275,9 @@ function RootLayoutNav() {
               a pending collector never sees it flash. */}
           {(lifecycleChecking && !held) || introPending ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} /> : null}
           {lifecycleUnknown && !held ? <AccountStatusUnknown /> : null}
+          {/* While the launch move from the Feed to the default landing is
+              due, the Feed doesn't flash for a frame before it. */}
+          {moveToLanding ? <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} /> : null}
           {/* After a permanent deletion from this device, once signed out. */}
           {!session && deletionNotice ? <DeletionNoticeScreen notice={deletionNotice} /> : null}
         </MessageBadgeContext.Provider>

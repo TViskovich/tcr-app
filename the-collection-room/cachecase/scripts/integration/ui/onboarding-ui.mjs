@@ -3,11 +3,11 @@
 // browser context (separate storage), i.e. a separate device; reloading a
 // page is an app restart.
 //
-//   N — new account: first sign-in → onboarding → finish → app; restart,
+//   N — new account: first sign-in → onboarding → finish → own Profile; restart,
 //       sign-out/in, session refresh and a second device never re-open it;
 //       App Guide replays it from the Dashboard without changing the record
-//   S — new account that skips
-//   E — existing account (created before the cutoff): straight into the app
+//   S — new account that skips → own Profile
+//   E — existing account (created before the cutoff): straight to own Profile
 //   P — new account pending deletion: the Pending Deletion screen, never onboarding
 //   U — new account suspended: the Account Suspended screen; once lifted, onboarding
 //   M — admin who suspends U
@@ -179,6 +179,14 @@ const inApp = async (page) => {
   const p = await path(page);
   return !p.includes('onboarding') && !p.includes('app-guide') && !p.includes('login') && !(await has(page, 'onboarding-get-started'));
 };
+// The default landing (lib/default-landing.ts): the collector's own Profile tab
+// ('/profile', showing the account's own @handle) — not the Feed ('/').
+const onOwnProfile = async (page, u) => {
+  const p = await path(page);
+  if (p !== '/profile') return `on ${p}`;
+  const handle = `@${u.username}`.toLowerCase();
+  return (await inApp(page)) && (await page.eval(`document.body.textContent.toLowerCase().includes(${JSON.stringify(handle)})`)) || `no ${handle} on the page`;
+};
 async function tapLabel(page, label) {
   await page.waitFor(`[...document.querySelectorAll('[aria-label]')].some(e => e.getAttribute('aria-label') === ${JSON.stringify(label)})`, 20000, label);
   const unobstructed = `(() => { const el = [...document.querySelectorAll('[aria-label]')].filter(e => e.getAttribute('aria-label') === ${JSON.stringify(label)}).pop();
@@ -221,6 +229,8 @@ async function scenario(p) {
   await walkThrough(p.N1, 'N');
   await p.N1.tap('testid', 'onboarding-finish');
   await eventually('finishing opens the app', p.N1, () => inApp(p.N1), 20000);
+  await eventually('finishing lands on the collector’s own Profile', p.N1, () => onOwnProfile(p.N1, N));
+  await throughout('…and stays there (never moved on to the Feed)', p.N1, () => onOwnProfile(p.N1, N));
   await eventually('completion recorded on the account', p.N1, async () => {
     const r = await record(N);
     return r?.version === 1 && r.outcome === 'finished' && !Number.isNaN(Date.parse(r.completedAt)) || JSON.stringify(r);
@@ -232,8 +242,12 @@ async function scenario(p) {
   step('2. Restart, navigation and session refresh never re-open it');
   await p.N1.goto(`${APP}/`);
   await throughout('after an app restart: straight into the app', p.N1, () => inApp(p.N1));
+  await eventually('after an app restart: the launch lands on Profile', p.N1, () => onOwnProfile(p.N1, N));
   await p.N1.goto(`${APP}/onboarding`);
   await eventually('a link to /onboarding sends a completed account into the app', p.N1, () => inApp(p.N1));
+  await eventually('…on its own Profile', p.N1, () => onOwnProfile(p.N1, N));
+  await p.N1.goto(`${APP}/notifications`);
+  await throughout('a deep link into another screen is left alone', p.N1, async () => (await path(p.N1)) === '/notifications' || await path(p.N1));
   await p.N1.goto(`${APP}/profile`);
   await p.N1.waitFor(`typeof __r === "function"`, 30000);
   const refreshed = await p.N1.eval(`(async () => { const s = ${appSupabase}; if (!s) return 'no client'; const r = await s.auth.refreshSession(); return r.error ? r.error.message : 'ok'; })()`);
@@ -278,13 +292,17 @@ async function scenario(p) {
   await eventually('new account S sees onboarding', p.S, () => onWelcome(p.S));
   await p.S.tap('testid', 'onboarding-exit');
   await eventually('Skip opens the app', p.S, () => inApp(p.S));
+  await eventually('Skip lands on the collector’s own Profile', p.S, () => onOwnProfile(p.S, S));
+  await throughout('…and stays there (never moved on to the Feed)', p.S, () => onOwnProfile(p.S, S));
   await eventually('skip recorded as completed', p.S, async () => (await record(S))?.outcome === 'skipped' || JSON.stringify(await record(S)));
   await p.S.goto(`${APP}/`);
   await throughout('after skipping, a restart goes straight into the app', p.S, () => inApp(p.S));
+  await eventually('…and lands on Profile', p.S, () => onOwnProfile(p.S, S));
 
   step('7. Existing account');
   await login(p.E, E);
   await throughout('an account created before the cutoff goes straight into the app', p.E, () => inApp(p.E));
+  await eventually('…on its own Profile', p.E, () => onOwnProfile(p.E, E));
   await openDashboard(p.E);
   await tapLabel(p.E, 'App Guide, explore CacheCase’s features and how to use them');
   await eventually('an existing account can open the App Guide', p.E, async () => (await path(p.E)) === '/app-guide' && (await onWelcome(p.E)));

@@ -39,6 +39,10 @@ type Props = {
   // The saved items this tab is showing, whenever they (re)load — Profile's
   // Search Tagged Items searches exactly these, never a wider item set.
   onCardsChange?: (cards: SavedCardEntry[]) => void;
+  // True while the tab shows its empty state or its load error (never its
+  // loading placeholder or saved items) — Profile scrolls exactly those into
+  // view when the tab is opened.
+  onEmptyStateChange?: (showing: boolean) => void;
 };
 
 // Profile V2's "Tagged" tab: the Items and Collections you've bookmarked
@@ -49,7 +53,7 @@ type Props = {
 // no longer listed here. Owner-only. Tiles open the original owner's Item /
 // Collection Detail. Reloaded whenever the profile regains focus, so an
 // item un-bookmarked (or deleted / made private) drops out on return.
-export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsChange }: Props) {
+export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsChange, onEmptyStateChange }: Props) {
   const { folders, cards, loading, failed, refresh } = useSavedAll(userId);
   // useSavedAll loads on mount by itself; reload on every LATER focus only,
   // so the first appearance doesn't fire the same queries twice.
@@ -74,6 +78,10 @@ export function ProfileV2Tagged({ userId, onPressItem, onPressFolder, onCardsCha
   const { coverSource: folderCoverSource } = useSignedFolderCovers(folders.map((f) => f.id), COMPACT_IMAGE_TIER);
 
   const isEmpty = folders.length === 0 && cards.length === 0;
+  const showingEmptyState = isEmpty && !loading;
+  useEffect(() => {
+    onEmptyStateChange?.(showingEmptyState);
+  }, [showingEmptyState, onEmptyStateChange]);
 
   if (loading && isEmpty) {
     return (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CollectionPreviewCard } from '@/components/collection/collection-preview-card';
@@ -96,6 +96,29 @@ export default function PickGrailItemScreen() {
   function retryAll() {
     refreshItems();
     refreshSlots();
+  }
+
+  // Back from Add Item (Create New Item below): reload, so the new item is
+  // listed here for the collector to choose. This screen — and so the
+  // Grail slot it was opened for (its route params) — stays underneath
+  // Add Item the whole time. Later focuses only; the hooks load on mount.
+  const focusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!focusedOnceRef.current) {
+        focusedOnceRef.current = true;
+        return;
+      }
+      refreshItems();
+      refreshSlots();
+    }, [refreshItems, refreshSlots]),
+  );
+
+  // Create New Item: Add Item on top of this picker (the collector chooses
+  // the item's collection there). Nothing is put in a Grail slot until the
+  // collector comes back, selects it here and confirms.
+  function openCreateItem() {
+    router.push('/item/new');
   }
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -268,7 +291,18 @@ export default function PickGrailItemScreen() {
         ) : items.length === 0 ? (
           <View style={styles.center}>
             <Text style={styles.emptyTitle}>No items yet</Text>
-            <Text style={styles.emptyBody}>Add items to your collection first.</Text>
+            <Text style={styles.emptyBody}>
+              Create your first item, then come back here to choose it for this Grail slot. Once you have items,
+              you can pick any of them here.
+            </Text>
+            <TouchableOpacity
+              style={styles.createButton}
+              onPress={openCreateItem}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              testID="grail-pick-item-create">
+              <Text style={styles.createButtonText}>Create New Item</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <>
@@ -358,6 +392,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: PV2.textSecondary,
     textAlign: 'center',
+  },
+  // Empty state's Create New Item — the same filled primary button as Add
+  // Item's own Choose Collection empty state.
+  createButton: {
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: PV2.actionPrimaryFill,
+  },
+  createButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
   },
   retryButton: {
     paddingHorizontal: 18,

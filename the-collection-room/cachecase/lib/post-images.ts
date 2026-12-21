@@ -27,7 +27,8 @@ export type PostImageSource = {
 
 export type PreparedPostImage = { uri: string; reencoded: boolean };
 
-function fileBytes(uri: string): number | null {
+// Also used by lib/upload-images.ts (Profile photo / Collection cover).
+export function fileBytes(uri: string): number | null {
   try {
     const size = new File(uri).size;
     return typeof size === 'number' && size >= 0 ? size : null;
@@ -36,7 +37,7 @@ function fileBytes(uri: string): number | null {
   }
 }
 
-function imageSize(uri: string): Promise<{ width: number; height: number }> {
+export function imageSize(uri: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     Image.getSize(uri, (width, height) => resolve({ width, height }), reject);
   });

@@ -10,10 +10,11 @@ import {
   View,
 } from 'react-native';
 
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CollectionPreviewCard } from '@/components/collection/collection-preview-card';
+import { CreateFolderModal } from '@/components/collection/create-folder-modal';
 import { GrailsPublicNote } from '@/components/profile-v2/grails-public-note';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { BackButton } from '@/components/ui/back-button';
@@ -178,6 +179,30 @@ export default function PickGrailCollectionScreen() {
   const dataLoading = foldersLoading || slotsLoading;
   const dataError = foldersError ?? slotsError;
 
+  // Reload on every later focus (the hooks load on mount), so a collection
+  // created elsewhere in the meantime is listed.
+  const focusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!focusedOnceRef.current) {
+        focusedOnceRef.current = true;
+        return;
+      }
+      refreshFolders();
+      refreshSlots();
+    }, [refreshFolders, refreshSlots]),
+  );
+
+  // Create Collection (empty state): the shared CreateFolderModal, right
+  // here — this screen and its Grail slot stay put. The new collection is
+  // then listed; it goes into the slot only once the collector selects it
+  // and confirms, like any other.
+  const [createOpen, setCreateOpen] = useState(false);
+  function handleCollectionCreated() {
+    setCreateOpen(false);
+    refreshFolders();
+  }
+
   function retryAll() {
     refreshFolders();
     refreshSlots();
@@ -325,7 +350,18 @@ export default function PickGrailCollectionScreen() {
         ) : folders.length === 0 ? (
           <View style={styles.center}>
             <Text style={styles.emptyTitle}>No collections yet</Text>
-            <Text style={styles.emptyBody}>Create a folder in your collection first.</Text>
+            <Text style={styles.emptyBody}>
+              Create a collection, then choose it for this Grail slot. Once you have collections, you can pick any
+              of them here.
+            </Text>
+            <TouchableOpacity
+              style={styles.createButton}
+              onPress={() => setCreateOpen(true)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              testID="grail-pick-collection-create">
+              <Text style={styles.createButtonText}>Create Collection</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <ScrollView contentContainerStyle={[styles.grid, { paddingBottom: bottomPadding }]}>
@@ -352,6 +388,14 @@ export default function PickGrailCollectionScreen() {
             })}
           </ScrollView>
         )}
+        {currentUserId ? (
+          <CreateFolderModal
+            visible={createOpen}
+            userId={currentUserId}
+            onClose={() => setCreateOpen(false)}
+            onCreated={handleCollectionCreated}
+          />
+        ) : null}
       </SafeAreaView>
     </>
   );
@@ -399,6 +443,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: PV2.textSecondary,
     textAlign: 'center',
+  },
+  // Empty state's Create Collection — the same filled primary button as the
+  // Single Item picker's Create New Item.
+  createButton: {
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: PV2.actionPrimaryFill,
+  },
+  createButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#fff',
   },
   retryButton: {
     paddingHorizontal: 18,
