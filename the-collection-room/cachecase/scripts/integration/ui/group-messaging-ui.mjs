@@ -23,6 +23,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { renderPlaceholderCard, PLACEHOLDER_HEIGHT, PLACEHOLDER_WIDTH } from '../../loadtest/synthetic-jpeg.ts';
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 import { BETA_FEATURES } from '../../../lib/beta-features.ts';
 
 // Release Readiness R2: group messaging is outside the first submission's
@@ -127,7 +128,7 @@ async function createUser(key, displayName) {
     email,
     password,
     email_confirm: true,
-    user_metadata: { username, display_name: displayName },
+    user_metadata: { username, display_name: displayName, ...completedIntroMetadata() },
     app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;

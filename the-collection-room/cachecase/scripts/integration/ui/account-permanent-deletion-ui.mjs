@@ -17,6 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 
 const FIXTURE_TAG = 'permanent-deletion-ui';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -82,7 +83,7 @@ async function createUser(key, displayName) {
   const email = `${username}@example.test`;
   const password = `pu-${randomUUID()}`;
   const { data, error } = await admin.auth.admin.createUser({
-    email, password, email_confirm: true, user_metadata: { username, display_name: displayName }, app_metadata: { fixture: FIXTURE_TAG },
+    email, password, email_confirm: true, user_metadata: { username, display_name: displayName, ...completedIntroMetadata() }, app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;
   const db = createClient(st.API_URL, st.ANON_KEY, opts);

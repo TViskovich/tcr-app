@@ -17,6 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 
 const FIXTURE_TAG = 'account-export-ui';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -250,7 +251,7 @@ const username = `xu${run}a`;
 const email = `${username}@example.test`;
 const password = `xu-${randomUUID()}`;
 const { data: created, error } = await admin.auth.admin.createUser({
-  email, password, email_confirm: true, user_metadata: { username, display_name: 'Export Ana' }, app_metadata: { fixture: FIXTURE_TAG },
+  email, password, email_confirm: true, user_metadata: { username, display_name: 'Export Ana', ...completedIntroMetadata() }, app_metadata: { fixture: FIXTURE_TAG },
 });
 if (error) throw error;
 const A = { id: created.user.id, email, password, username };

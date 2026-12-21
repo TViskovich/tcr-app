@@ -19,6 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 
 const FIXTURE_TAG = 'account-deletion-ui';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -95,7 +96,7 @@ async function createUser(key, displayName) {
   const password = `ad-${randomUUID()}`;
   const { data, error } = await admin.auth.admin.createUser({
     email, password, email_confirm: true,
-    user_metadata: { username, display_name: displayName },
+    user_metadata: { username, display_name: displayName, ...completedIntroMetadata() },
     app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;
@@ -299,7 +300,12 @@ async function scenario(p) {
 
   step('7. Cancel Deletion restores everything');
   await tapLabel(p.A, 'Cancel deletion');
-  await eventually('A is back in the app', p.A, async () => (await path(p.A)) !== '/account/pending' && (await showsLabel(p.A, 'Dashboard')));
+  // Leaving Pending Deletion lands on the default landing — the collector's
+  // own Profile (DEFAULT_LANDING, lib/default-landing.ts) — with the tab bar
+  // back (its Dashboard button is in the page again).
+  await eventually('A is back in the app, on their own Profile', p.A, async () => (await path(p.A)) === '/profile'
+    && (await p.A.eval(`document.body.textContent.toLowerCase().includes(${JSON.stringify(`@${A.username}`.toLowerCase())})`))
+    && (await hasLabel(p.A, 'Dashboard')));
   check('the server has A active again', (await admin.from('account_lifecycle').select('user_id').eq('user_id', A.id)).data?.length === 0);
   await open(p.A, '/dashboard');
   await eventually('the Dashboard works for A again', p.A, () => hasLabel(p.A, 'Posts: 1'));

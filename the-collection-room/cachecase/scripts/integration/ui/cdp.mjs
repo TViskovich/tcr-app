@@ -88,18 +88,39 @@ class Browser {
   }
 }
 
-class Page {
+export class Page {
   constructor(browser, sessionId, label) {
     this.browser = browser;
     this.sessionId = sessionId;
     this.label = label;
     this.errors = [];
     this.logs = [];
+    this.goneRequests = [];
     this.fileChooser = null;
   }
 
   send(method, params) {
     return this.browser.send(method, params, this.sessionId);
+  }
+
+  // Answers a paused request (Fetch.continueRequest / failRequest /
+  // fulfillRequest). Chrome refuses the answer when the request no longer
+  // exists, so there is nothing left to answer:
+  //   "Invalid InterceptionId" — the page navigated or reloaded (or the app
+  //     aborted the request) while it was paused;
+  //   "Session with given id not found" — the page itself was closed while
+  //     the request was paused (browser.close() at the end of a run).
+  // Unhandled, either refusal crashed the whole run as an unhandled rejection
+  // and skipped the suite's fixture cleanup. Only these two refusals are
+  // absorbed, and each is logged and recorded (goneRequests); any other error
+  // still rejects exactly as before. A page that dies mid-test still fails
+  // the test through its next awaited command.
+  answerPaused(url, method, params) {
+    return this.send(method, params).catch((e) => {
+      if (!/Invalid InterceptionId|Session with given id not found/.test(e.message)) throw e;
+      this.goneRequests.push(`${method} ${url}`);
+      console.log(`  [${this.label}] ${method} not needed: the request was already gone (${url})`);
+    });
   }
 
   onEvent(method, params) {
@@ -121,16 +142,16 @@ class Page {
         // processed, but its answer is lost on the way back.
         if (rule && params.request.method !== 'OPTIONS') {
           this.fakedUrls.push(params.request.url);
-          void this.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' });
+          void this.answerPaused(params.request.url, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' });
         } else {
-          void this.send('Fetch.continueRequest', { requestId: params.requestId });
+          void this.answerPaused(params.request.url, 'Fetch.continueRequest', { requestId: params.requestId });
         }
         return;
       }
       this.requestUrls.push(`${params.request.method} ${params.request.url}`);
       if (rule && params.request.method === 'OPTIONS') {
         // CORS preflight for a faked request: allow it.
-        void this.send('Fetch.fulfillRequest', {
+        void this.answerPaused(params.request.url, 'Fetch.fulfillRequest', {
           requestId: params.requestId,
           responseCode: 204,
           responseHeaders: [
@@ -142,10 +163,10 @@ class Page {
       } else if (rule?.fail) {
         // Simulates a dropped connection: the request never gets an answer.
         this.fakedUrls.push(params.request.url);
-        void this.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'InternetDisconnected' });
+        void this.answerPaused(params.request.url, 'Fetch.failRequest', { requestId: params.requestId, errorReason: 'InternetDisconnected' });
       } else if (rule) {
         this.fakedUrls.push(params.request.url);
-        void this.send('Fetch.fulfillRequest', {
+        void this.answerPaused(params.request.url, 'Fetch.fulfillRequest', {
           requestId: params.requestId,
           responseCode: rule.status,
           responseHeaders: [
@@ -155,7 +176,7 @@ class Page {
           body: Buffer.from(JSON.stringify(rule.body)).toString('base64'),
         });
       } else {
-        void this.send('Fetch.continueRequest', { requestId: params.requestId });
+        void this.answerPaused(params.request.url, 'Fetch.continueRequest', { requestId: params.requestId });
       }
     }
   }

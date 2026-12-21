@@ -14,6 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 
 const FIXTURE_TAG = 'account-recovery-ui';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -63,7 +64,7 @@ async function createUser(key) {
   const email = `ru${run}${key}@example.test`;
   const password = pw();
   const { data, error } = await admin.auth.admin.createUser({
-    email, password, email_confirm: true, user_metadata: { username: `ru${run}${key}`, display_name: `Recovery ${key}` }, app_metadata: { fixture: FIXTURE_TAG },
+    email, password, email_confirm: true, user_metadata: { username: `ru${run}${key}`, display_name: `Recovery ${key}`, ...completedIntroMetadata() }, app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;
   return { id: data.user.id, email, password };

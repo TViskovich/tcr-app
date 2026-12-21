@@ -17,6 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 import { BETA_FEATURES } from '../../../lib/beta-features.ts';
 
 // Collector tagging's actions are switched off (the Tag icon saves content to
@@ -109,7 +110,7 @@ async function createUser(key, displayName) {
     email,
     password,
     email_confirm: true,
-    user_metadata: { username, display_name: displayName },
+    user_metadata: { username, display_name: displayName, ...completedIntroMetadata() },
     app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;

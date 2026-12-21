@@ -17,6 +17,7 @@ import { createClient } from '@supabase/supabase-js';
 
 import { requireIsolatedStack } from '../local-stack.ts';
 import { launchChrome } from './cdp.mjs';
+import { completedIntroMetadata } from './intro-fixture.mjs';
 
 const FIXTURE_TAG = 'admin-reports-ui';
 const APP = process.env.UI_APP_URL ?? 'http://127.0.0.1:8091';
@@ -94,7 +95,7 @@ async function createUser(key) {
   const email = `${username}@example.test`;
   const password = `ar-${randomUUID()}`;
   const { data, error } = await admin.auth.admin.createUser({
-    email, password, email_confirm: true, user_metadata: { username }, app_metadata: { fixture: FIXTURE_TAG },
+    email, password, email_confirm: true, user_metadata: { username, ...completedIntroMetadata() }, app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;
   const db = createClient(st.API_URL, st.ANON_KEY, opts);
