@@ -1,8 +1,8 @@
 // Test-account setup for UI suites that are NOT about the onboarding
-// introduction. Every fixture account these suites create is brand new — after
-// the INTRO_OFFERED_FROM cutoff — and a development build always offers the
-// introduction (ONBOARDING_AVAILABLE is true under __DEV__), so without a
-// record each signed-in collector would stop on the Welcome screen.
+// introduction. Every account without a completion record is offered the
+// introduction once, and a development build always offers it
+// (ONBOARDING_AVAILABLE is true under __DEV__), so without a record each
+// signed-in collector would stop on the Welcome screen.
 //
 // The record is the app's own: built by lib/onboarding/intro-record.ts's
 // makeIntroRecord under INTRO_METADATA_KEY, exactly as markIntroComplete

@@ -7,11 +7,16 @@
 //       sign-out/in, session refresh and a second device never re-open it;
 //       App Guide replays it from the Dashboard without changing the record
 //   S — new account that skips → own Profile
-//   E — existing account (created before the cutoff): straight to own Profile
+//   E — existing account (backdated, no record): onboarding once → own Profile;
+//       a second device whose session predates the record, a restart and
+//       sign-out/in never re-open it; App Guide still replays it
+//   C — existing account (backdated) that already skipped it: straight to own
+//       Profile, its record left exactly as it was
 //   P — new account pending deletion: the Pending Deletion screen, never onboarding
 //   U — new account suspended: the Account Suspended screen; once lifted, onboarding
 //   M — admin who suspends U
-// The service role only creates/deletes accounts, backdates E, schedules P's
+// The service role only creates/deletes accounts (C with its earlier record),
+// backdates E and C, schedules P's
 // deletion and grants M's admin row; completion is written by the app.
 //
 // Prerequisites: supabase start; Metro on :8090 whose web bundle points at
@@ -119,7 +124,7 @@ async function sweep() {
   return ids.length;
 }
 
-async function createUser(key, displayName) {
+async function createUser(key, displayName, extraMetadata = {}) {
   const username = `ob${run}${key.toLowerCase()}`;
   const email = `${username}@example.test`;
   const password = `ob-${randomUUID()}`;
@@ -127,7 +132,7 @@ async function createUser(key, displayName) {
     email,
     password,
     email_confirm: true,
-    user_metadata: { username, display_name: displayName },
+    user_metadata: { username, display_name: displayName, ...extraMetadata },
     app_metadata: { fixture: FIXTURE_TAG },
   });
   if (error) throw error;
@@ -218,7 +223,7 @@ async function openDashboard(page) {
 }
 
 async function scenario(p) {
-  const { N, S, E, P, U, M } = users;
+  const { N, S, E, C, P, U, M } = users;
 
   step('1. New account, first sign-in → onboarding');
   await login(p.N1, N);
@@ -299,17 +304,54 @@ async function scenario(p) {
   await throughout('after skipping, a restart goes straight into the app', p.S, () => inApp(p.S));
   await eventually('…and lands on Profile', p.S, () => onOwnProfile(p.S, S));
 
-  step('7. Existing account');
+  step('7. Existing account without a record → onboarding once');
+  check('E was created before onboarding existed', Date.parse((await admin.auth.admin.getUserById(E.id)).data.user?.created_at) < Date.parse('2026-12-18T00:00:00Z'));
+  check('E has no record', (await record(E)) === null);
   await login(p.E, E);
-  await throughout('an account created before the cutoff goes straight into the app', p.E, () => inApp(p.E));
+  await eventually('an existing account without a record sees onboarding', p.E, async () => (await path(p.E)) === '/onboarding' && (await onWelcome(p.E)));
+  check('…as the automatic introduction (Skip, not Close)', (await exitLabel(p.E)) === 'Skip', await exitLabel(p.E));
+  await login(p.E2, E);
+  await eventually('a second device signed in before completion offers it too', p.E2, () => onWelcome(p.E2));
+  await walkThrough(p.E, 'E');
+  await p.E.tap('testid', 'onboarding-finish');
+  await eventually('finishing lands the existing account on its own Profile', p.E, () => onOwnProfile(p.E, E), 20000);
+  await eventually('completion recorded on the existing account', p.E, async () => (await record(E))?.outcome === 'finished' || JSON.stringify(await record(E)));
+  const eRecord = await record(E);
+  const eMeta = await serverMeta(E);
+  check('its other metadata untouched', eMeta.username === E.username && eMeta.display_name === E.name, eMeta);
+  // The second device's stored session still has the metadata from before the
+  // record existed: a cold launch must ask the server, not trust that copy.
+  check('the second device’s stored session predates the record', await p.E2.eval(`(() => {
+    const k = Object.keys(localStorage).find((x) => /auth-token$/.test(x)); if (!k) return 'no session';
+    const meta = JSON.parse(localStorage.getItem(k))?.user?.user_metadata ?? {}; return !(${JSON.stringify(KEY)} in meta);
+  })()`));
+  await p.E2.goto(`${APP}/`);
+  await throughout('cold launch on that second device: no replay', p.E2, () => inApp(p.E2));
+  await eventually('…on its own Profile', p.E2, () => onOwnProfile(p.E2, E));
+  await p.E.goto(`${APP}/`);
+  await throughout('app restart: no replay', p.E, () => inApp(p.E));
+  await openDashboard(p.E);
+  await queueAlert(p.E, 'Sign out');
+  await tapLabel(p.E, 'Sign out');
+  await eventually('existing account signed out', p.E, async () => (await path(p.E)).includes('login'), 20000);
+  await login(p.E, E);
+  await throughout('signing in again: no replay', p.E, () => inApp(p.E));
   await eventually('…on its own Profile', p.E, () => onOwnProfile(p.E, E));
   await openDashboard(p.E);
   await tapLabel(p.E, 'App Guide, explore CacheCase’s features and how to use them');
-  await eventually('an existing account can open the App Guide', p.E, async () => (await path(p.E)) === '/app-guide' && (await onWelcome(p.E)));
+  await eventually('the existing account can still replay it from the App Guide', p.E, async () => (await path(p.E)) === '/app-guide' && (await onWelcome(p.E)));
   check('…with Close, not Skip', (await exitLabel(p.E)) === 'Close', await exitLabel(p.E));
   await p.E.tap('testid', 'onboarding-exit');
   await eventually('Close returns the existing account to the Dashboard', p.E, async () => (await path(p.E)) === '/dashboard');
-  check('nothing recorded for it (the App Guide never writes)', (await record(E)) === null);
+  check('restarts, sign-in and the replay leave its record unchanged', JSON.stringify(await record(E)) === JSON.stringify(eRecord), await record(E));
+
+  step('7b. Existing account that already skipped it');
+  const cBefore = await record(C);
+  check('C starts with its earlier skipped record', cBefore?.outcome === 'skipped' && cBefore.completedAt === C.earlier.completedAt, cBefore);
+  await login(p.C, C);
+  await throughout('an existing record is honoured: straight into the app', p.C, () => inApp(p.C));
+  await eventually('…on its own Profile', p.C, () => onOwnProfile(p.C, C));
+  check('the earlier record is left exactly as it was', JSON.stringify(await record(C)) === JSON.stringify(cBefore), await record(C));
 
   step('8. Account restrictions come first');
   await login(p.P, P);
@@ -338,7 +380,10 @@ if (swept) console.log(`Swept ${swept} leftover fixture account(s).`);
 for (const [key, name] of [['N', 'Onb New'], ['S', 'Onb Skip'], ['E', 'Onb Existing'], ['P', 'Onb Pending'], ['U', 'Onb Suspended'], ['M', 'Onb Mod']]) {
   users[key] = await createUser(key, name);
 }
-psql(`UPDATE auth.users SET created_at = '2026-11-01T10:00:00Z' WHERE id = '${users.E.id}'`);
+// C: an existing collector who skipped the introduction in an earlier build.
+const earlier = { version: 1, completedAt: '2026-12-19T08:00:00.000Z', outcome: 'skipped' };
+users.C = { ...(await createUser('C', 'Onb Completed', { [KEY]: earlier })), earlier };
+psql(`UPDATE auth.users SET created_at = '2026-11-01T10:00:00Z' WHERE id IN ('${users.E.id}', '${users.C.id}')`);
 must(await admin.from('account_lifecycle').insert({
   user_id: users.P.id, state: 'pending_deletion', mode: 'scheduled', scheduled_for: new Date(Date.now() + 14 * 864e5).toISOString(),
 }), 'schedule P');
@@ -351,7 +396,7 @@ const browser = await launchChrome({ port: 9361, profileDir: `${OUT}/chrome-prof
 const pages = {};
 let fatal = null;
 try {
-  for (const key of ['N1', 'N2', 'S', 'E', 'P', 'U']) pages[key] = await browser.newPage(key, { width: 402, height: 874 });
+  for (const key of ['N1', 'N2', 'S', 'E', 'E2', 'C', 'P', 'U']) pages[key] = await browser.newPage(key, { width: 402, height: 874 });
   await scenario(pages);
 } catch (e) {
   fatal = e;

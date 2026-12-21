@@ -35,12 +35,11 @@ test('the fixture record is the one the app writes when a collector finishes the
 
 test('the intro gate treats a fixture account as completed — and the same fresh account without it as first run', async () => {
   const { completedIntroMetadata } = await load();
-  const createdAt = new Date().toISOString(); // brand new, well after INTRO_OFFERED_FROM
   const server = completedIntroMetadata()[INTRO_METADATA_KEY];
-  assert.deepEqual(decideIntro({ available: true, accountCreatedAt: createdAt, server, device: null }), {
+  assert.deepEqual(decideIntro({ available: true, server, device: null }), {
     show: false, reason: 'completed', syncDeviceRecord: false,
   });
-  assert.deepEqual(decideIntro({ available: true, accountCreatedAt: createdAt, server: undefined, device: null }), {
+  assert.deepEqual(decideIntro({ available: true, server: undefined, device: null }), {
     show: true, reason: 'first_run', syncDeviceRecord: false,
   });
 });

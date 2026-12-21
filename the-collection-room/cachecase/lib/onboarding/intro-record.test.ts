@@ -1,25 +1,23 @@
 // node --test lib/onboarding/intro-record.test.ts
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import * as introRecord from './intro-record.ts';
 import {
   decideIntro,
   introAllowed,
   introComplete,
   introDeviceKey,
-  INTRO_OFFERED_FROM,
   INTRO_VERSION,
   makeIntroRecord,
   parseIntroRecord,
 } from './intro-record.ts';
 
-const NEW = '2026-12-20T10:00:00Z'; // created after the cutoff
-const OLD = '2026-11-01T10:00:00Z'; // an existing collector
-const FROM = '2026-12-18T00:00:00Z';
 const finished = makeIntroRecord('finished', new Date('2026-12-20T10:05:00Z'));
 const skipped = makeIntroRecord('skipped', new Date('2026-12-20T10:05:00Z'));
 const decide = (o: Partial<Parameters<typeof decideIntro>[0]>) =>
-  decideIntro({ available: true, accountCreatedAt: NEW, server: undefined, device: null, offeredFrom: FROM, ...o });
+  decideIntro({ available: true, server: undefined, device: null, ...o });
 
 test('first sign-in of a new account: shown', () => {
   assert.deepEqual(decide({}), { show: true, reason: 'first_run', syncDeviceRecord: false });
@@ -44,10 +42,26 @@ test('completed on this device while offline: not shown, and queued for the serv
   assert.deepEqual(d, { show: false, reason: 'completed_on_device', syncDeviceRecord: true });
 });
 
-test('existing accounts (created before the cutoff) are not interrupted', () => {
-  assert.equal(decide({ accountCreatedAt: OLD }).reason, 'existing_account');
-  assert.equal(decide({ accountCreatedAt: undefined }).show, false);
-  assert.equal(decide({ accountCreatedAt: OLD, offeredFrom: null }).show, true);
+test('existing account without a record (signed up long before onboarding existed): shown once', () => {
+  // Eligibility is the record alone; account age is not an input any more.
+  assert.deepEqual(decide({ server: undefined, device: null }), { show: true, reason: 'first_run', syncDeviceRecord: false });
+  assert.deepEqual(decide({ server: null, device: undefined }), { show: true, reason: 'first_run', syncDeviceRecord: false });
+});
+
+test('existing account that already finished or skipped: never shown again', () => {
+  const earlier = (outcome: 'finished' | 'skipped') => makeIntroRecord(outcome, new Date('2026-12-18T09:00:00Z'));
+  for (const outcome of ['finished', 'skipped'] as const) {
+    assert.equal(decide({ server: earlier(outcome) }).reason, 'completed', outcome);
+    assert.equal(decide({ server: JSON.stringify(earlier(outcome)) }).show, false, `${outcome} (stored as a string)`);
+    assert.equal(decide({ device: JSON.stringify(earlier(outcome)) }).reason, 'completed_on_device', outcome);
+  }
+});
+
+test('sign-out, cold launch, second device: the server record alone keeps it closed', () => {
+  // A fresh device (or one whose local copy was cleared on sign-out) has no device copy.
+  for (const record of [finished, skipped]) {
+    assert.deepEqual(decide({ server: record, device: null }), { show: false, reason: 'completed', syncDeviceRecord: false });
+  }
 });
 
 test('release build with unapproved artwork: never shown', () => {
@@ -85,11 +99,9 @@ test('device copies are kept per account', () => {
   assert.notEqual(introDeviceKey('a'), introDeviceKey('b'));
 });
 
-test('the rollout cutoff is a fixed instant, applied at the boundary', () => {
-  assert.equal(INTRO_OFFERED_FROM, '2026-12-18T00:00:00Z');
-  const real = (createdAt: string) => decideIntro({ available: true, accountCreatedAt: createdAt, server: undefined, device: null });
-  assert.equal(real('2026-12-18T00:00:00Z').show, true, 'created at the cutoff: new');
-  assert.equal(real('2026-12-17T23:59:59.999Z').show, false, 'a millisecond before: existing');
-  assert.equal(real('2026-12-17T23:59:59.999Z').reason, 'existing_account');
-  assert.equal(real('2027-03-01T12:00:00Z').show, true, 'any later account: new');
+test('no account-creation cutoff: the rule and the gate ignore when an account was created', () => {
+  assert.equal('INTRO_OFFERED_FROM' in introRecord, false, 'the cutoff constant is gone');
+  const gate = readFileSync(new URL('./intro-gate.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(gate, /created_at|accountCreatedAt|offeredFrom/, 'the gate passes no creation time');
+  assert.match(gate, /decideIntro\(\{ available: ONBOARDING_AVAILABLE, server, device \}\)/);
 });

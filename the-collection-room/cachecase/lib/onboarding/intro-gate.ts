@@ -37,7 +37,7 @@ async function writeServer(record: unknown) {
 async function evaluate(user: User) {
   const userId = user.id;
   const decide = (server: unknown, device: unknown) =>
-    decideIntro({ available: ONBOARDING_AVAILABLE, accountCreatedAt: user.created_at, server, device });
+    decideIntro({ available: ONBOARDING_AVAILABLE, server, device });
 
   // Usually settled from the session alone: no storage or network.
   const fromSession = decide(user.user_metadata?.[INTRO_METADATA_KEY], null);
