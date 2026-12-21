@@ -3267,6 +3267,8 @@ export function ProfileV2Screen({ userId }: Props) {
                         isOwnProfile={isOwnProfile}
                         onLongPressItem={isOwnProfile ? (item) => enterReorder('items', item.id) : undefined}
                         renderLimit={itemsRenderLimit}
+                        // Owner only: Add Item, choosing its collection there.
+                        onAddItemPress={isOwnProfile ? () => router.push('/item/new') : undefined}
                       />
                     )}
                   </View>
@@ -3378,7 +3380,7 @@ export function ProfileV2Screen({ userId }: Props) {
           }}
           onAddItem={() => {
             setShowAddMenu(false);
-            router.push({ pathname: '/item/new', params: { mode: 'preview' } });
+            router.push('/item/new');
           }}
           // Search Collections at the top of the owner's Add menu — every
           // one of their own collections, nested ones included.

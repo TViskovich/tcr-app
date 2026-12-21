@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
-import { Dimensions, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Dimensions, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { Image } from 'expo-image';
 
+import { CacheCaseLogo } from '@/components/brand/cachecase-logo';
 import { useCollectionPathMap } from '@/components/collection/collection-search';
 import { PrivateImageWarmup } from '@/components/images/private-image-warmup';
+import { IconSymbol } from '@/components/ui/icon-symbol';
 import type { ProfileViewMode } from '@/hooks/use-profile-view-mode';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useAuth } from '@/lib/auth';
@@ -79,6 +81,10 @@ type Props = {
   // as the page scrolls toward the end, so a large profile never mounts or
   // signs every tile at once. Omitted = all.
   renderLimit?: number;
+  // Owner only: Add Item — the "+" after the last item (and in the empty
+  // state), the same glyph and placement as the Collections tab's "+".
+  // Omitted for a visitor: no "+", and no owner empty state.
+  onAddItemPress?: () => void;
 };
 
 // Dense, edge-to-edge 3-column item grid — Profile V3's Items tab body. No
@@ -95,6 +101,7 @@ export function ProfileV2ItemsGrid({
   isOwnProfile,
   onLongPressItem,
   renderLimit = Number.POSITIVE_INFINITY,
+  onAddItemPress,
 }: Props) {
   const isList = layout === 'list';
   // Loaded only while List View is showing.
@@ -136,6 +143,37 @@ export function ProfileV2ItemsGrid({
     [items, signedImageUrls, servedTiers, identity],
   );
 
+  // Owner's "+": after the last item, once every item is rendered (the
+  // render limit grows as the page scrolls), so it always sits at the end.
+  const addButton =
+    onAddItemPress && shown.length === items.length ? (
+      <TouchableOpacity
+        style={styles.addItemButton}
+        onPress={onAddItemPress}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Add Item"
+        testID="profile-items-add">
+        <IconSymbol name="plus" size={30} color={PV2.textPrimary} />
+      </TouchableOpacity>
+    ) : null;
+
+  if (!loading && items.length === 0 && onAddItemPress) {
+    return (
+      <View style={styles.emptyWrap} testID="profile-items-empty">
+        <CacheCaseLogo variant="icon" size="md" style={styles.emptyLogo} />
+        <Text style={styles.emptyTitle}>No items yet</Text>
+        <Text style={styles.emptyBody}>
+          Add your first item: take or choose a photo, fill in the details and pick the collection it belongs in.
+        </Text>
+        <TouchableOpacity style={styles.emptyButton} onPress={onAddItemPress} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={styles.emptyButtonText}>Add First Item</Text>
+        </TouchableOpacity>
+        {addButton}
+      </View>
+    );
+  }
+
   if (isList) {
     // Plain rows in the profile's own page scroll (like the grid, not a
     // nested vertical list — that would fight the outer ScrollView).
@@ -151,26 +189,29 @@ export function ProfileV2ItemsGrid({
       );
     }
     return (
-      <View style={styles.list}>
-        {shown.map((item, index) => {
-          const imageId = item.primary_image_id;
-          return (
-            <View key={item.id}>
-              {index > 0 && <View style={itemRowStyles.divider} />}
-              <ProfileV2ItemRow
-                item={item}
-                imageUri={imageId ? signedImageUrls.get(imageId) : undefined}
-                imageCacheKey={imageId ? itemImageCacheKey(identity, imageId, COMPACT_IMAGE_TIER, servedTiers) : undefined}
-                context={pathMap?.get(item.folder_id)?.join(' › ') ?? null}
-                onPress={() => onPressItem(item)}
-                onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
-                // Three bars, visual only for now (no reordering).
-                trailing="bars"
-              />
-            </View>
-          );
-        })}
-      </View>
+      <>
+        <View style={styles.list}>
+          {shown.map((item, index) => {
+            const imageId = item.primary_image_id;
+            return (
+              <View key={item.id}>
+                {index > 0 && <View style={itemRowStyles.divider} />}
+                <ProfileV2ItemRow
+                  item={item}
+                  imageUri={imageId ? signedImageUrls.get(imageId) : undefined}
+                  imageCacheKey={imageId ? itemImageCacheKey(identity, imageId, COMPACT_IMAGE_TIER, servedTiers) : undefined}
+                  context={pathMap?.get(item.folder_id)?.join(' › ') ?? null}
+                  onPress={() => onPressItem(item)}
+                  onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
+                  // Three bars, visual only for now (no reordering).
+                  trailing="bars"
+                />
+              </View>
+            );
+          })}
+        </View>
+        {addButton}
+      </>
     );
   }
 
@@ -185,44 +226,96 @@ export function ProfileV2ItemsGrid({
   }
 
   return (
-    <View style={styles.grid}>
-      {/* Absolutely positioned/invisible (see PrivateImageWarmup itself) —
-          never participates in this View's own flexWrap layout, safe as
-          the first child regardless of position. */}
-      <PrivateImageWarmup entries={warmupEntries} />
-      {shown.map((item) => {
-        const uri = item.primary_image_id ? signedImageUrls.get(item.primary_image_id) : undefined;
-        return (
-          <TouchableOpacity
-            key={item.id}
-            style={styles.cell}
-            activeOpacity={0.85}
-            onPress={() => onPressItem(item)}
-            // Owner only: enters Edit Mode; the release then doesn't open it.
-            onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
-            delayLongPress={onLongPressItem ? 400 : undefined}>
-            {uri ? (
-              <Image
-                source={{
-                  uri,
-                  cacheKey: item.primary_image_id
-                    ? itemImageCacheKey(identity, item.primary_image_id, COMPACT_IMAGE_TIER, servedTiers)
-                    : undefined,
-                }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                transition={150}
-                cachePolicy="memory-disk"
-              />
-            ) : null}
-          </TouchableOpacity>
-        );
-      })}
-    </View>
+    <>
+      <View style={styles.grid}>
+        {/* Absolutely positioned/invisible (see PrivateImageWarmup itself) —
+            never participates in this View's own flexWrap layout, safe as
+            the first child regardless of position. */}
+        <PrivateImageWarmup entries={warmupEntries} />
+        {shown.map((item) => {
+          const uri = item.primary_image_id ? signedImageUrls.get(item.primary_image_id) : undefined;
+          return (
+            <TouchableOpacity
+              key={item.id}
+              style={styles.cell}
+              activeOpacity={0.85}
+              onPress={() => onPressItem(item)}
+              // Owner only: enters Edit Mode; the release then doesn't open it.
+              onLongPress={onLongPressItem ? () => onLongPressItem(item) : undefined}
+              delayLongPress={onLongPressItem ? 400 : undefined}>
+              {uri ? (
+                <Image
+                  source={{
+                    uri,
+                    cacheKey: item.primary_image_id
+                      ? itemImageCacheKey(identity, item.primary_image_id, COMPACT_IMAGE_TIER, servedTiers)
+                      : undefined,
+                  }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  transition={150}
+                  cachePolicy="memory-disk"
+                />
+              ) : null}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+      {addButton}
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  // Owner empty state and "+" — the Collections tab's own empty-state and
+  // "+" styles (profile-v2-collections.tsx), so both tabs read the same.
+  emptyWrap: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    paddingHorizontal: 24,
+  },
+  emptyLogo: {
+    opacity: 0.85,
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: PV2.textPrimary,
+    textAlign: 'center',
+  },
+  emptyBody: {
+    marginTop: 8,
+    fontSize: 13,
+    lineHeight: 18,
+    color: PV2.textSecondary,
+    textAlign: 'center',
+    maxWidth: 280,
+  },
+  emptyButton: {
+    marginTop: 18,
+    height: 42,
+    paddingHorizontal: 22,
+    borderRadius: 21,
+    backgroundColor: PV2.actionPrimarySoft,
+    borderWidth: 1,
+    borderColor: PV2.actionPrimary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  addItemButton: {
+    alignSelf: 'center',
+    marginTop: 20,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   // List View — compact rows in the page's own 16px inset.
   list: {
     marginHorizontal: 16,

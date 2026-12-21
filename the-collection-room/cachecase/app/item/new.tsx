@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +18,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ChooseCollectionModal, type ChosenCollection } from '@/components/collection/choose-collection-modal';
 import { PhotoAdjuster } from '@/components/collection/photo-adjuster';
 import { CollapsibleSection } from '@/components/item-detail/collapsible-section';
 import { GradedToggle, GradingCompanyField } from '@/components/item-detail/graded-toggle';
@@ -472,21 +473,16 @@ const headerBarStyles = StyleSheet.create({
 
 export default function AddItemScreen() {
   const { session } = useAuth();
-  const { folderId, folderName, mode } = useLocalSearchParams<{
-    folderId: string;
-    folderName: string;
-    // Set only by the Collections screen's "+ Add" → Add Item entry point
-    // (app/(tabs)/collection.tsx), which has no folder selected yet. This
-    // is a preview/navigation-only visit — the user can look around (pick
-    // a photo, crop it, fill in fields) but handleSubmit below refuses to
-    // actually persist anything, and the submit button is disabled with
-    // copy explaining why. Deliberately an explicit mode rather than
-    // inferring "preview" from a missing folderId, since a missing
-    // folderId shouldn't silently change behavior elsewhere if this
-    // screen ever gains another no-folderId entry point.
-    mode?: string;
+  // folderId/folderName: the collection Add Item was opened from (Collection
+  // Detail, a collection's own Add Item) — the initial choice, still
+  // changeable on the form. Without them (Profile → Items "+", the Add
+  // menus, an empty Grail slot's Create New Item) the collector chooses —
+  // or creates — the collection on the form; nothing is ever assigned for
+  // them. A legacy `mode=preview` param is ignored.
+  const { folderId, folderName } = useLocalSearchParams<{
+    folderId?: string;
+    folderName?: string;
   }>();
-  const isPreviewOnly = mode === 'preview';
   const router = useRouter();
   const insets = useSafeAreaInsets();
   // A create/edit form, not a scrollable browsing list — no scroll-hide
@@ -571,19 +567,42 @@ export default function AddItemScreen() {
   // (no folderId), so it just stays at its public default there.
   const [isPublic, setIsPublic] = useState(true);
   const isPrivate = !isPublic;
+  // Once the collector sets the item's own privacy, choosing a collection no
+  // longer re-seeds it (so a private choice is never flipped back to public).
+  const privacyTouchedRef = useRef(false);
   const [loading, setLoading] = useState(false);
+  // Synchronous lock for handleSubmit — `loading` only updates on the next
+  // render, so two fast taps could otherwise both create an item. Released
+  // on failure; kept after success (the screen is leaving).
+  const submittingRef = useRef(false);
+
+  // The collection the item will be saved into. Never defaulted to an
+  // arbitrary one: either the collection Add Item was opened from, or the
+  // collector's own choice (ChooseCollectionModal).
+  const [collection, setCollection] = useState<{ id: string; name: string } | null>(() =>
+    folderId ? { id: folderId, name: folderName ?? '' } : null,
+  );
+  const [collectionPickerOpen, setCollectionPickerOpen] = useState(false);
+
+  function chooseCollection(next: ChosenCollection) {
+    setCollection({ id: next.id, name: next.name });
+    if (!privacyTouchedRef.current) setIsPublic(next.is_public);
+    setCollectionPickerOpen(false);
+  }
 
   useEffect(() => {
     if (!folderId) return;
     let cancelled = false;
     supabase
       .from('folders')
-      .select('is_public')
+      .select('is_public, name')
       .eq('id', folderId)
       .single()
       .then(({ data }) => {
         if (cancelled || !data) return;
-        setIsPublic(data.is_public);
+        if (!privacyTouchedRef.current) setIsPublic(data.is_public);
+        // Fill in the name when the caller didn't pass one.
+        setCollection((prev) => (prev && prev.id === folderId && !prev.name ? { id: folderId, name: data.name } : prev));
       });
     return () => {
       cancelled = true;
@@ -740,14 +759,17 @@ export default function AddItemScreen() {
   }
 
   async function handleSubmit() {
-    // Defense in depth alongside the disabled submit button below — this
-    // Collections-level entry point has no folder assigned yet, so nothing
-    // may be persisted from it regardless of how handleSubmit is reached.
-    if (isPreviewOnly) return;
-    // Same defense-in-depth pattern for Collectible Type: Figurine/Comic
-    // Book have no metadata form yet, so nothing may be persisted for them
-    // regardless of how handleSubmit is reached.
+    if (submittingRef.current) return;
+    // Defense in depth for Collectible Type: Figurine has no metadata form
+    // yet, so nothing may be persisted for it regardless of how
+    // handleSubmit is reached.
     if (!isSupportedType) return;
+    // Every item lives in a collection, chosen explicitly (see `collection`).
+    if (!collection) {
+      Alert.alert('Collection required', 'Choose a collection for this item, or create a new one.');
+      return;
+    }
+    const targetFolderId = collection.id;
     if (pendingPhotos.length === 0) {
       Alert.alert('Photo required', 'Please add at least one photo for this item.');
       return;
@@ -809,6 +831,8 @@ export default function AddItemScreen() {
     if (!session?.user?.id) return;
     const userId = session.user.id;
 
+    submittingRef.current = true;
+    let saved = false;
     setLoading(true);
     try {
       // Item row first, with no image_url yet (nullable — see
@@ -823,7 +847,7 @@ export default function AddItemScreen() {
         const { data, error: itemError } = await supabase
           .from('collection_items')
           .insert({
-            folder_id: folderId,
+            folder_id: targetFolderId,
             user_id: userId,
             item_type: itemType,
             title: form.title.trim() || null,
@@ -851,13 +875,13 @@ export default function AddItemScreen() {
         // above (which has no useful message of its own to preserve from a
         // plain postgrest {error} result).
         item = otherSubmission
-          ? await createOtherItem(folderId, otherSubmission.category, {
+          ? await createOtherItem(targetFolderId, otherSubmission.category, {
               ...OTHER_CATEGORY_ENTRIES[otherSubmission.category].adapter.toFields(otherSubmission.form),
               customCategoryName: otherSubmission.category === 'custom' ? otherCategory.trim() : null,
               isPublic,
             })
           : isPokemon
-          ? await createPokemonItem(folderId, {
+          ? await createPokemonItem(targetFolderId, {
               estimatedValue: pokemonForm.estimatedValue ? parseFloat(pokemonForm.estimatedValue) : null,
               description: pokemonForm.description.trim() || null,
               isPublic,
@@ -872,7 +896,7 @@ export default function AddItemScreen() {
               grade: pokemonGraded ? pokemonForm.grade.trim() || null : null,
             })
           : isTradingCard
-            ? await createTradingCardItem(folderId, {
+            ? await createTradingCardItem(targetFolderId, {
                 estimatedValue: tradingCardForm.estimatedValue ? parseFloat(tradingCardForm.estimatedValue) : null,
                 description: tradingCardForm.description.trim() || null,
                 isPublic,
@@ -886,7 +910,7 @@ export default function AddItemScreen() {
                 gradingCompany: tradingCardGraded ? tradingCardForm.gradingCompany.trim() || null : null,
                 grade: tradingCardGraded ? tradingCardForm.grade.trim() || null : null,
               })
-          : await createComicBookItem(folderId, {
+          : await createComicBookItem(targetFolderId, {
               estimatedValue: comicForm.estimatedValue ? parseFloat(comicForm.estimatedValue) : null,
               description: comicForm.description.trim() || null,
               isPublic,
@@ -974,29 +998,30 @@ export default function AddItemScreen() {
       invalidateOwnProfileCache(userId);
       // P2.3 Issue 4: the new item is now its folder's newest — a
       // 'first_card' cover resolves to it, so re-sign that cover now.
-      invalidateFolderCoversForItemChange([folderId], userId);
+      invalidateFolderCoversForItemChange([targetFolderId], userId);
+      saved = true;
 
       // No back history when this screen was deep-linked, reloaded directly,
-      // or opened during development — fall back to the folder we just added
-      // to (if we know which one), otherwise the canonical Collection tab.
+      // or opened during development — fall back to the collection we just
+      // added to. With history, Back returns to wherever Add Item was opened
+      // from (Profile, the collection, a Grail slot's picker — which then
+      // lists the new item for the collector to choose).
       if (router.canGoBack()) {
         router.back();
-      } else if (folderId) {
-        router.replace({ pathname: '/collection/[folderId]', params: { folderId } });
       } else {
-        router.replace('/collection');
+        router.replace({ pathname: '/collection/[folderId]', params: { folderId: targetFolderId } });
       }
     } catch (e: unknown) {
       Alert.alert('Save failed', e instanceof Error ? e.message : 'Something went wrong. Please try again.');
     } finally {
+      if (!saved) submittingRef.current = false;
       setLoading(false);
     }
   }
 
-  // Matches handleSubmit's own existing no-back-history fallback below
-  // (folderId known → back to that folder; otherwise the Collection tab) —
-  // same destination either way, just reached via Back instead of Save.
-  const headerTitle = folderName ? `Add to ${folderName}` : 'Add Item';
+  // Back's no-history fallback: the collection Add Item was opened from, if
+  // any, otherwise the Collection tab. Nothing is created by going back.
+  const headerTitle = collection?.name ? `Add to ${collection.name}` : 'Add Item';
 
   return (
     <>
@@ -1034,6 +1059,32 @@ export default function AddItemScreen() {
               onAdd={handleAddPhotosPress}
               onRemove={handleRemovePendingPhoto}
               onSetCover={handleSetCover}
+            />
+
+            {/* Collection — where the item is saved. Opened from a collection,
+                it starts there; otherwise the collector chooses one (or
+                creates one) in ChooseCollectionModal. Always changeable. */}
+            <View style={fieldStyles.wrap}>
+              <Text style={fieldStyles.label}>Collection</Text>
+              <Pressable
+                style={styles.typeSelectTrigger}
+                onPress={() => setCollectionPickerOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={collection ? `Collection, ${collection.name}` : 'Collection, none chosen'}
+                accessibilityHint="Choose or create the collection for this item"
+                testID="add-item-collection">
+                <Text style={[styles.typeSelectValue, styles.collectionValue, !collection && styles.collectionPlaceholder]} numberOfLines={1}>
+                  {collection ? collection.name || 'Collection' : 'Choose a collection'}
+                </Text>
+                <Text style={styles.typeSelectChevron}>▾</Text>
+              </Pressable>
+            </View>
+            <ChooseCollectionModal
+              visible={collectionPickerOpen}
+              userId={session?.user?.id}
+              selectedId={collection?.id ?? null}
+              onSelect={chooseCollection}
+              onClose={() => setCollectionPickerOpen(false)}
             />
 
             {/* Collectible Type — item_type persisted on submit (see
@@ -1434,30 +1485,31 @@ export default function AddItemScreen() {
               </View>
               <Switch
                 value={isPrivate}
-                onValueChange={(value) => setIsPublic(!value)}
+                onValueChange={(value) => {
+                  privacyTouchedRef.current = true;
+                  setIsPublic(!value);
+                }}
                 trackColor={{ false: PV2.collectorPanelBg, true: PV2.accent }}
                 thumbColor="#fff"
               />
             </View>
 
-            {/* Submit — disabled entirely in preview mode (no folder assigned
-                yet) or when the selected Collectible Type has no metadata
-                form yet, with copy explaining why in either case, so the user
-                can never come away thinking an item was saved when it
-                wasn't. */}
+            {/* Submit — disabled when the selected Collectible Type has no
+                metadata form yet, with copy explaining why, so the user can
+                never come away thinking an item was saved when it wasn't. A
+                missing collection is caught by handleSubmit's own check. */}
             <TouchableOpacity
-              style={[styles.submitButton, (loading || isPreviewOnly || !isSupportedType) && styles.submitDisabled]}
+              style={[styles.submitButton, (loading || !isSupportedType) && styles.submitDisabled]}
               onPress={handleSubmit}
-              disabled={loading || isPreviewOnly || !isSupportedType}>
+              disabled={loading || !isSupportedType}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: loading || !isSupportedType, busy: loading }}
+              testID="add-item-save">
               {loading ? (
                 <ActivityIndicator color={PV2.textPrimary} />
               ) : (
                 <Text style={styles.submitText}>
-                  {isPreviewOnly
-                    ? 'Folder assignment required'
-                    : !isSupportedType
-                      ? `${selectedTypeLabel} not yet supported`
-                      : 'Save Item'}
+                  {!isSupportedType ? `${selectedTypeLabel} not yet supported` : 'Save Item'}
                 </Text>
               )}
             </TouchableOpacity>
@@ -1546,6 +1598,15 @@ const styles = StyleSheet.create({
   typeSelectValue: {
     fontSize: 15,
     color: PV2.textPrimary,
+  },
+  // Collection row: a long name truncates before the chevron.
+  collectionValue: {
+    flexShrink: 1,
+    marginRight: 8,
+  },
+  // …and before a collection is chosen.
+  collectionPlaceholder: {
+    color: PV2.textTertiary,
   },
   typeSelectChevron: {
     fontSize: 15,

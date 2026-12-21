@@ -273,12 +273,10 @@ export default function CollectionScreen() {
     router.push({ pathname: '/item/new', params: { folderId: folder.id, folderName: folder.name } });
 
   // No folder is selected yet at this Collections-level entry point (see
-  // CollectionAddMenu below) — this is preview/navigation only, not a
-  // second real "add item" flow. mode=preview is read by app/item/new.tsx
-  // to disable its final save action; it never receives a folderId, and
-  // must never silently assign the item to one on its own.
-  const addItemPreview = () =>
-    router.push({ pathname: '/item/new', params: { mode: 'preview' } });
+  // CollectionAddMenu below): Add Item opens without one and the collector
+  // chooses (or creates) the collection on the form — it is never assigned
+  // for them.
+  const addItemPreview = () => router.push('/item/new');
 
   // Shared between the FlatList's own footer (normal list state, so the
   // button scrolls with the last folder card and sits above the floating

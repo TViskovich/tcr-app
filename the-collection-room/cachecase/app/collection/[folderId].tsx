@@ -2068,7 +2068,12 @@ export default function CollectionFolderScreen() {
 
               <View style={styles.headerTopActions}>
                 {isOwner && (
-                  <Pressable onPress={addCard} hitSlop={10} style={styles.iconBtn}>
+                  <Pressable
+                    onPress={addCard}
+                    hitSlop={10}
+                    style={styles.iconBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add Item">
                     <IconSymbol name="plus" size={24} color={PV2.textPrimary} />
                   </Pressable>
                 )}
@@ -2253,7 +2258,12 @@ export default function CollectionFolderScreen() {
                     </Pressable>
                   )}
                   {isOwner && (
-                    <Pressable onPress={() => setShowAddMenu(true)} hitSlop={10} style={styles.iconBtn}>
+                    <Pressable
+                      onPress={() => setShowAddMenu(true)}
+                      hitSlop={10}
+                      style={styles.iconBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add">
                       <IconSymbol name="plus" size={24} color={PV2.textPrimary} />
                     </Pressable>
                   )}

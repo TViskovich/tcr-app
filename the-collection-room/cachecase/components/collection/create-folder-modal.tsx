@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 
+import * as Crypto from 'expo-crypto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FolderMetadataFields } from '@/components/collection/folder-metadata-fields';
@@ -31,11 +32,16 @@ import {
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
 import { supabase } from '@/lib/supabase';
 
+// The folder this modal just created, for a caller that goes on to use it
+// (Add Item's Choose Collection selects it). Built from what was inserted,
+// so no read-back is needed.
+export type CreatedFolder = { id: string; name: string; is_public: boolean; parent_folder_id: string | null };
+
 type Props = {
   visible: boolean;
   userId: string;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (folder: CreatedFolder) => void;
   // Omitted/undefined (and null) both mean "create a top-level folder."
   // Passed by app/collection/[folderId].tsx when Add Folder is used from
   // inside an existing folder. Parent ownership and cycle prevention are
@@ -43,6 +49,10 @@ type Props = {
   // verifies either itself; a mismatched/invalid parent simply surfaces as
   // the same generic insert error already handled below.
   parentFolderId?: string | null;
+  // iOS only (RN Modal's onDismiss): the sheet's close animation has
+  // finished. A caller that is itself inside a Modal waits for this before
+  // closing its own, so the two never dismiss at once.
+  onDismiss?: () => void;
 };
 
 // No Binder Color picker here (beta product decision, same reasoning as
@@ -53,7 +63,7 @@ type Props = {
 // semantics already treat null as a perfectly valid, meaningful value
 // ("null = auto (name-hash)") — so the insert below simply omits `color`
 // entirely rather than assigning any value on the new folder's behalf.
-export function CreateFolderModal({ visible, userId, onClose, onCreated, parentFolderId }: Props) {
+export function CreateFolderModal({ visible, userId, onClose, onCreated, parentFolderId, onDismiss }: Props) {
   const [name, setName] = useState('');
   // Defaults to public (true) — matches the live folders.is_public column
   // default (NOT NULL DEFAULT true, unchanged since the column was added;
@@ -75,6 +85,14 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
   // this" read as contradictory. ON now unambiguously means private.
   const isPrivate = !isPublic;
   const [loading, setLoading] = useState(false);
+  // Duplicate-create guards. creatingRef: a synchronous lock (`loading`
+  // only updates on the next render, so two fast taps could both insert).
+  // newFolderIdRef: the id this form's folder gets, minted per form, so a
+  // retry after an ambiguous failure (the insert committed but its answer
+  // was lost) can't create a second folder — it hits the same primary key
+  // instead, which handleCreate treats as created.
+  const creatingRef = useRef(false);
+  const newFolderIdRef = useRef<string>(Crypto.randomUUID());
   // Optional Description/Year/Type/Genre (lib/folder-metadata.ts). Collapsed
   // behind "Add details" so the default sheet stays name + privacy only.
   const [meta, setMeta] = useState<FolderMetadataForm>(EMPTY_FOLDER_METADATA_FORM);
@@ -100,6 +118,7 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
   const sheetMaxHeight = windowHeight - keyboardHeight - insets.top - 12;
 
   function resetForm() {
+    newFolderIdRef.current = Crypto.randomUUID();
     setName('');
     setIsPublic(true);
     setMeta(EMPTY_FOLDER_METADATA_FORM);
@@ -107,15 +126,23 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
   }
 
   async function handleCreate() {
-    if (!name.trim() || loading) return;
+    if (!name.trim() || loading || creatingRef.current) return;
     const metadata = folderMetadataPatch(meta);
     if (!metadata.ok) {
       setShowDetails(true);
       Alert.alert('Check details', metadata.message);
       return;
     }
+    creatingRef.current = true;
     setLoading(true);
+    const created: CreatedFolder = {
+      id: newFolderIdRef.current,
+      name: name.trim(),
+      is_public: isPublic,
+      parent_folder_id: parentFolderId ?? null,
+    };
     const { error } = await supabase.from('folders').insert({
+      id: created.id,
       user_id: userId,
       name: name.trim(),
       is_public: isPublic,
@@ -137,7 +164,10 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
       // match.
       cover_source: 'first_card',
     });
-    if (error) {
+    // 23505 on this form's own freshly minted id means an earlier attempt
+    // from this same form already created the folder.
+    const alreadyCreated = error?.code === '23505' && /folders_pkey/.test(`${error.message} ${error.details ?? ''}`);
+    if (error && !alreadyCreated) {
       Alert.alert('Error', error.message);
     } else {
       resetForm();
@@ -147,9 +177,10 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
       // person creating their own folder. See lib/own-profile-cache.ts's
       // own invalidateOwnProfileCache comment.
       invalidateOwnProfileCache(userId);
-      onCreated();
+      onCreated(created);
     }
     setLoading(false);
+    creatingRef.current = false;
   }
 
   function handleClose() {
@@ -162,7 +193,8 @@ export function CreateFolderModal({ visible, userId, onClose, onCreated, parentF
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={handleClose}>
+      onRequestClose={handleClose}
+      onDismiss={onDismiss}>
       <Pressable style={styles.backdrop} onPress={handleClose} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
