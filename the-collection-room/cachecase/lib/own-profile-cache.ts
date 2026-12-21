@@ -5,6 +5,8 @@ import type { CollectionGridEntry, CollectionItemWithFolderVisibility } from '@/
 import type { ProfileStats } from '@/hooks/use-profile';
 import type { Folder, GrailSlot, Profile } from '@/types';
 
+import { ownProfileCacheFresh } from './own-profile-refresh.ts';
+
 // Stale-while-revalidate local cache for the SIGNED-IN USER'S OWN Profile V2
 // screen only (never another user's profile — see profile-v2-screen.tsx's
 // own call site, gated on isOwnProfile). Supabase stays authoritative: this
@@ -43,7 +45,9 @@ const STORAGE_KEY_PREFIX = 'profile-v2-cache:v1';
 // session-freshness check in this app (e.g. Following's own
 // FOLLOWING_FEED_FRESHNESS_MS) uses. A stale cache still renders
 // immediately either way; this only controls whether a network refresh
-// follows it.
+// follows it. Only a copy written in THIS app session can be fresh — one
+// restored from AsyncStorage on a cold launch never is (see
+// ownProfileCacheFresh in lib/own-profile-refresh.ts).
 export const OWN_PROFILE_CACHE_FRESHNESS_MS = 45_000;
 
 function storageKey(userId: string): string {
@@ -62,6 +66,19 @@ const memoryMirror = new Map<string, StoredCache>();
 // persisted copy (possibly still inside the freshness window) must not be
 // read back as fresh; cleared by the next real write.
 const forcedStale = new Set<string>();
+
+// Users whose cached payload this session itself wrote, after a real server
+// load. A payload only restored from AsyncStorage (readOwnProfileCache on a
+// cold launch) is not in here: it is shown, but never trusted as fresh.
+const verifiedThisSession = new Set<string>();
+
+function isFresh(userId: string, cachedAt: number): boolean {
+  return ownProfileCacheFresh(
+    { cachedAt, verifiedThisSession: verifiedThisSession.has(userId), forcedStale: forcedStale.has(userId) },
+    Date.now(),
+    OWN_PROFILE_CACHE_FRESHNESS_MS,
+  );
+}
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -101,28 +118,26 @@ export type ReadOwnProfileCacheResult = { payload: OwnProfileCachePayload; cache
 export function peekOwnProfileCacheSync(userId: string): ReadOwnProfileCacheResult {
   const mirrored = memoryMirror.get(userId);
   if (!mirrored) return null;
-  return { payload: mirrored.payload, cachedAt: mirrored.cachedAt, fresh: isFresh(mirrored.cachedAt) && !forcedStale.has(userId) };
+  return { payload: mirrored.payload, cachedAt: mirrored.cachedAt, fresh: isFresh(userId, mirrored.cachedAt) };
 }
 
 export async function readOwnProfileCache(userId: string): Promise<ReadOwnProfileCacheResult> {
   const mirrored = memoryMirror.get(userId);
   if (mirrored) {
-    return { payload: mirrored.payload, cachedAt: mirrored.cachedAt, fresh: isFresh(mirrored.cachedAt) && !forcedStale.has(userId) };
+    return { payload: mirrored.payload, cachedAt: mirrored.cachedAt, fresh: isFresh(userId, mirrored.cachedAt) };
   }
   try {
     const raw = await AsyncStorage.getItem(storageKey(userId));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!isValidStoredCache(parsed)) return null;
+    // Restored, not verified: shown immediately, never fresh (not added to
+    // verifiedThisSession), so the screen revalidates it against the server.
     memoryMirror.set(userId, parsed);
-    return { payload: parsed.payload, cachedAt: parsed.cachedAt, fresh: isFresh(parsed.cachedAt) && !forcedStale.has(userId) };
+    return { payload: parsed.payload, cachedAt: parsed.cachedAt, fresh: isFresh(userId, parsed.cachedAt) };
   } catch {
     return null;
   }
-}
-
-function isFresh(cachedAt: number): boolean {
-  return Date.now() - cachedAt < OWN_PROFILE_CACHE_FRESHNESS_MS;
 }
 
 // Best-effort, fire-and-forget from every call site — a write failure here
@@ -133,6 +148,7 @@ export async function writeOwnProfileCache(userId: string, payload: OwnProfileCa
   const stored: StoredCache = { v: 1, cachedAt: Date.now(), payload };
   memoryMirror.set(userId, stored);
   forcedStale.delete(userId);
+  verifiedThisSession.add(userId);
   try {
     await AsyncStorage.setItem(storageKey(userId), JSON.stringify(stored));
   } catch {
@@ -147,6 +163,7 @@ export async function writeOwnProfileCache(userId: string, payload: OwnProfileCa
 export async function purgeOwnProfileCache(userId: string): Promise<void> {
   memoryMirror.delete(userId);
   forcedStale.delete(userId);
+  verifiedThisSession.delete(userId);
   try {
     await AsyncStorage.removeItem(storageKey(userId));
   } catch {
