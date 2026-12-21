@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   type AlertButton,
@@ -159,6 +160,10 @@ const PREVIEW_PREFETCH_LIMIT = 6;
 // above the identity card (publicBackRow), so there's no public-viewer
 // branch for this flag to interact with.
 const SHOW_OWNER_SAVED_ICON = false;
+
+// How long the "Profile saved" confirmation stays up after an Edit Profile
+// save.
+const SAVED_NOTICE_MS = 2200;
 
 // TEMP (Profile V3 cleanup pass) — the Edit Profile form's Hero Theme
 // label + swatch picker are hidden from the rendered UI while this
@@ -413,7 +418,7 @@ type Props = {
 // renders this directly). isOwnProfile is derived here, not passed in,
 // so it can never disagree with the actual signed-in session.
 export function ProfileV2Screen({ userId }: Props) {
-  const { session, signOut } = useAuth();
+  const { session } = useAuth();
   const currentUserId = session?.user?.id;
   // Same identity the signed-image hooks below already key their own
   // caches by — reused here only to build each warmed image's stable
@@ -1112,6 +1117,15 @@ export function ProfileV2Screen({ userId }: Props) {
   // updates. This ref is set the instant handleSave starts, before any
   // await, so a second call in the same tick is rejected immediately.
   const savingRef = useRef(false);
+  // "Profile saved" confirmation after an Edit Profile save (see
+  // handleEditProfileSave). Each save bumps the key, which restarts the
+  // timer below; 0 = hidden. Failures keep using handleSave's own alerts.
+  const [savedNoticeKey, setSavedNoticeKey] = useState(0);
+  useEffect(() => {
+    if (!savedNoticeKey) return;
+    const timer = setTimeout(() => setSavedNoticeKey(0), SAVED_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [savedNoticeKey]);
   // Profile fields an admin has cleared and locked (lib/profile-moderation.ts).
   // Own profile only; the server enforces the lock — this just keeps the
   // editor from offering or sending a change it would refuse.
@@ -1560,20 +1574,6 @@ export function ProfileV2Screen({ userId }: Props) {
   function addFolderItem(folder: Folder) {
     if (!isOwnProfile) return;
     router.push({ pathname: '/item/new', params: { folderId: folder.id, folderName: folder.name } });
-  }
-
-  // Same confirm-then-signOut pattern as app/settings.tsx's own "Sign Out"
-  // row — reuses the exact same useAuth().signOut() (lib/auth.tsx), never a
-  // second Supabase sign-out path. signOut() itself is what triggers the
-  // existing app-wide onAuthStateChange listener, which is what already
-  // purges the outgoing identity's persisted signed-URL cache
-  // (lib/persisted-signed-url-cache.ts) — nothing extra needed here for
-  // that to happen.
-  function handleLogoutPress() {
-    Alert.alert('Log Out', 'Are you sure you want to log out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Log Out', style: 'destructive', onPress: signOut },
-    ]);
   }
 
   // Grail reorder (owner only): drag-to-reorder in Profile's reorder mode
@@ -2487,8 +2487,17 @@ export function ProfileV2Screen({ userId }: Props) {
   // here, which is what routes handleSave into reading the staged
   // newAvatarUri/removeAvatar (and editForm/array/selectedTheme) state,
   // exactly as it did before the direct-avatar-save refactor.
-  function handleEditProfileSave() {
-    return handleSave();
+  // On success, a brief "Profile saved" confirmation (and a screen-reader
+  // announcement); handleSave has already closed Edit Profile by then. A
+  // refused or failed save (validation, upload, server) shows handleSave's
+  // own alert and leaves edit mode open with every draft value intact.
+  async function handleEditProfileSave() {
+    const ok = await handleSave();
+    if (ok) {
+      setSavedNoticeKey((k) => k + 1);
+      AccessibilityInfo.announceForAccessibility('Profile saved');
+    }
+    return ok;
   }
 
   const avatarUri = removeAvatar ? null : (newAvatarUri ?? profile?.avatar_url ?? null);
@@ -2546,6 +2555,18 @@ export function ProfileV2Screen({ userId }: Props) {
           must always resolve to the tab row — see that prop's own
           comment). */}
       <PrivateImageWarmup entries={boundedPreviewWarmupEntries} />
+      {savedNoticeKey ? (
+        <Animated.View
+          key={savedNoticeKey}
+          entering={FadeIn.duration(180)}
+          exiting={FadeOut.duration(220)}
+          pointerEvents="none"
+          style={[styles.savedNotice, { top: insets.top + 8 }]}
+          testID="profile-saved-notice">
+          <IconSymbol name="checkmark.circle.fill" size={16} color={PV2.statusPositive} accessible={false} />
+          <Text style={styles.savedNoticeText}>Profile saved</Text>
+        </Animated.View>
+      ) : null}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView
           ref={scrollRef}
@@ -3089,18 +3110,31 @@ export function ProfileV2Screen({ userId }: Props) {
               )}
 
               {/* Always the last thing in this form, regardless of which
-                  optional sections above are currently shown/hidden — see
-                  handleLogoutPress above for the confirm-then-signOut
-                  behavior. Extra marginTop (well past fieldLabel's own 16)
-                  is deliberate, so this reads as a separate, standalone
-                  action rather than one more profile field. */}
+                  optional sections above are currently shown/hidden: a
+                  second Save at the end of the form, so a long edit doesn't
+                  need a scroll back up to the canvas's Save. Same handler
+                  (handleEditProfileSave) and so the same savingRef lock
+                  and `saving` state as that one — never a second save path,
+                  and never two saves at once. Log Out lives only in the
+                  Dashboard. Extra marginTop (well past fieldLabel's own 16)
+                  sets it apart from the fields above. */}
               <TouchableOpacity
-                style={styles.logoutButton}
-                onPress={handleLogoutPress}
+                style={[styles.editSaveButton, saving && styles.editSaveButtonBusy]}
+                onPress={handleEditProfileSave}
+                disabled={saving}
                 activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel="Log out">
-                <Text style={styles.logoutButtonText}>Log Out</Text>
+                accessibilityLabel={saving ? 'Saving profile' : 'Save profile'}
+                accessibilityState={{ disabled: saving, busy: saving }}
+                testID="profile-edit-save-button">
+                {saving ? (
+                  <View style={styles.editSaveBusyRow}>
+                    <ActivityIndicator size="small" color={PV2.actionPrimary} />
+                    <Text style={styles.editSaveButtonText}>Saving…</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.editSaveButtonText}>Save</Text>
+                )}
               </TouchableOpacity>
             </View>
           ) : (
@@ -3595,13 +3629,14 @@ const styles = StyleSheet.create({
     height: 100,
     paddingTop: 12,
   },
-  // Full-width row, same dark panel/border language as fieldInput above
-  // (not a solid red fill) — a restrained destructive action, not a loud
-  // one. marginTop is well past fieldLabel's own 16 specifically so this
-  // reads as a separated, standalone action below the real fields rather
-  // than one more of them. minHeight (not just padding) guarantees the
-  // ≥44px touch target regardless of the label's own line height.
-  logoutButton: {
+  // Edit Profile's bottom Save. Full-width row, same dark panel/border
+  // language as fieldInput above (the layout Log Out had); blue label, the
+  // theme's color for a normal action like save (red is for destructive
+  // ones). marginTop is well past fieldLabel's own
+  // 16 so this reads as the form's closing action rather than one more
+  // field. minHeight (not just padding) guarantees the ≥44px touch target
+  // regardless of the label's own line height.
+  editSaveButton: {
     marginTop: 40,
     minHeight: 44,
     borderRadius: 10,
@@ -3611,10 +3646,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  logoutButtonText: {
+  editSaveButtonBusy: {
+    opacity: 0.7,
+  },
+  editSaveBusyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editSaveButtonText: {
     fontSize: 15,
     fontWeight: '600',
-    color: PV2.accent,
+    color: PV2.actionPrimary,
+  },
+  // "Profile saved" — shown briefly over the top of the profile after an
+  // Edit Profile save. Absolutely positioned and pointerEvents="none", so
+  // it never moves the content or catches a tap.
+  savedNotice: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: PV2.panelBorder,
+    backgroundColor: PV2.panel,
+  },
+  savedNoticeText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: PV2.textPrimary,
   },
   themeRow: {
     flexDirection: 'row',
