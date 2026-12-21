@@ -1,4 +1,4 @@
-// Release gate for the onboarding walkthrough's temporary artwork.
+// Release gate for the onboarding walkthrough's artwork and wording.
 //
 // The walkthrough was built with the design export's original images, some of
 // which show third-party characters, brands or a real athlete, as placeholders
@@ -20,9 +20,20 @@ function loadManifest() {
   return JSON.parse(require('node:fs').readFileSync(MANIFEST_PATH, 'utf8'));
 }
 
-/** Entries (artwork and wording) whose status is anything but 'clear'. */
+/**
+ * Releasable: 'clear', or 'approved' with its approval record (by, a valid
+ * date, the decision). Must match lib/onboarding/artwork-status.ts.
+ */
+function isReleasable(entry) {
+  if (entry.status === 'clear') return true;
+  if (entry.status !== 'approved') return false;
+  const a = entry.approval;
+  return !!a && !!(a.by && String(a.by).trim()) && !Number.isNaN(Date.parse(a.on)) && !!(a.decision && String(a.decision).trim());
+}
+
+/** Entries (artwork and wording) not approved for release. */
 function pendingEntries(manifest) {
-  return [...manifest.artwork, ...manifest.copy].filter((entry) => entry.status !== 'clear');
+  return [...manifest.artwork, ...manifest.copy].filter((entry) => !isReleasable(entry));
 }
 
 /** True when this config evaluation is for a build that would be distributed. */
@@ -34,7 +45,8 @@ function isReleaseBuild(env) {
 
 function describe(entry) {
   const what = entry.file ?? `"${entry.text}"`;
-  return `  - ${entry.id} (${what}): ${entry.status}${entry.concern ? ` — ${entry.concern}` : ''}`;
+  const status = entry.status === 'approved' ? 'approved, but without a complete approval record' : entry.status;
+  return `  - ${entry.id} (${what}): ${status}${entry.concern ? ` — ${entry.concern}` : ''}`;
 }
 
 function assertOnboardingArtworkReleasable(env, manifest = loadManifest()) {
@@ -48,4 +60,4 @@ function assertOnboardingArtworkReleasable(env, manifest = loadManifest()) {
   );
 }
 
-module.exports = { MANIFEST_PATH, assertOnboardingArtworkReleasable, describe, isReleaseBuild, loadManifest, pendingEntries };
+module.exports = { MANIFEST_PATH, assertOnboardingArtworkReleasable, describe, isReleasable, isReleaseBuild, loadManifest, pendingEntries };
