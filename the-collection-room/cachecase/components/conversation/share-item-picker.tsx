@@ -25,6 +25,7 @@ import { useAuth } from '@/lib/auth';
 import { compactItemIdentity, ITEM_TYPE_LABEL } from '@/lib/dm-attachments';
 import { COMPACT_IMAGE_TIER } from '@/lib/image-tiers';
 import { itemImageCacheKey } from '@/lib/private-image-cache-key';
+import { dmItemShareFailureMessage } from '@/lib/upload-image-plan';
 import type { CollectibleItemType } from '@/types';
 
 const COLUMNS = 2;
@@ -190,9 +191,9 @@ function PickerBody({
       return;
     }
     // Failure: picker stays open with the selection intact; the draft was
-    // never cleared, so Send Item can simply be tapped again.
-    if (outcome === 'not_shareable') setSendError('This item can’t be shared right now.');
-    else if (outcome === 'failed') setSendError('Couldn’t send. Check your connection and try again.');
+    // never cleared, so Send Item can simply be tapped again. Never blames the
+    // connection (see dmItemShareFailureMessage).
+    if (outcome === 'not_shareable' || outcome === 'failed') setSendError(dmItemShareFailureMessage(outcome));
   }
 
   const showSkeleton = loading && !items.length;

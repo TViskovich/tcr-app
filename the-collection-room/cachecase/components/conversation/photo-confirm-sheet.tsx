@@ -19,8 +19,17 @@ import { CHAT } from '@/components/conversation/conversation-theme';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import type { PreparedDmImage } from '@/lib/dm-images';
+import type { PostUploadFailureKind } from '@/lib/post-image-plan';
+import { dmPhotoSendFailureMessage } from '@/lib/upload-image-plan';
 
 type SendOutcome = 'sent' | 'failed' | 'not_shareable' | 'pending' | 'skipped';
+
+// A photo send's outcome. `{ failed: kind }`: the photo upload itself failed
+// (nothing was sent), classified by lib/upload-image-plan.ts. Plain 'failed':
+// the photo uploaded but the server refused the message — never a
+// connectivity problem (an ambiguous, possibly-offline write comes back as
+// 'pending' and is kept for retry instead).
+export type PhotoSendOutcome = SendOutcome | { failed: PostUploadFailureKind };
 
 export type PhotoSource = 'camera' | 'library';
 
@@ -40,7 +49,7 @@ type Props = {
   draft: string;
   // Upload + insert through the conversation's shared send path. The
   // message id is owned here and reused across retries of this photo.
-  onSend: (image: PreparedDmImage, messageId: string) => Promise<SendOutcome>;
+  onSend: (image: PreparedDmImage, messageId: string) => Promise<PhotoSendOutcome>;
 };
 
 // Shared confirmation for Camera and Photos: large preview, "Send to @x",
@@ -110,7 +119,9 @@ function SheetBody({
       onClose();
       return;
     }
-    if (outcome === 'failed') setSendError('Couldn’t send. Check your connection and try again.');
+    // The prepared photo stays on the sheet for Send Photo to retry.
+    if (typeof outcome === 'object') setSendError(dmPhotoSendFailureMessage(outcome.failed));
+    else if (outcome === 'failed') setSendError(dmPhotoSendFailureMessage('failed'));
   }
 
   const header = (title: string) => (

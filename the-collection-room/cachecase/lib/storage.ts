@@ -12,6 +12,14 @@ const MIME: Record<string, string> = {
   heif: 'image/heif',
 };
 
+// Rethrows a Storage upload error with its message unchanged, keeping the
+// HTTP status alongside it: lib/upload-image-plan.ts's
+// classifyStorageUploadFailure reads it to tell a refused photo or a server
+// failure from a request that never completed (offline).
+export function storageUploadError(error: { message: string; status?: unknown; statusCode?: unknown }): Error {
+  return Object.assign(new Error(error.message), { status: error.status, statusCode: error.statusCode });
+}
+
 export async function uploadItemImage(uri: string, userId: string): Promise<string> {
   const ext = uri.split('.').pop()?.toLowerCase() ?? 'jpg';
   const contentType = MIME[ext] ?? 'image/jpeg';
@@ -106,7 +114,7 @@ export async function uploadAvatar(uri: string, userId: string): Promise<string>
     .from('avatars')
     .upload(path, buffer, { contentType });
 
-  if (error) throw new Error(error.message);
+  if (error) throw storageUploadError(error);
 
   const { data } = supabase.storage.from('avatars').getPublicUrl(path);
   return data.publicUrl;
@@ -123,7 +131,7 @@ export async function uploadHeroImage(uri: string, userId: string): Promise<stri
     .from('avatars')
     .upload(path, buffer, { contentType });
 
-  if (error) throw new Error(error.message);
+  if (error) throw storageUploadError(error);
 
   const { data } = supabase.storage.from('avatars').getPublicUrl(path);
   return data.publicUrl;
@@ -248,7 +256,7 @@ export async function uploadFolderCover(uri: string, userId: string): Promise<Up
     .from('item-images')
     .upload(path, buffer, { contentType });
 
-  if (error) throw new Error(error.message);
+  if (error) throw storageUploadError(error);
 
   const { data } = supabase.storage.from('item-images').getPublicUrl(path);
   return { publicUrl: data.publicUrl, storagePath: path };

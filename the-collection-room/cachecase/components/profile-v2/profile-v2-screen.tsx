@@ -94,6 +94,15 @@ import {
   type ProfileImageKind,
 } from '@/lib/storage';
 import { registerScrollToTop } from '@/lib/scroll-to-top';
+import {
+  classifyStorageUploadFailure,
+  ImageUploadFailure,
+  prepareFailureAlert,
+  PROFILE_PHOTO_RULES,
+  uploadFailureAlert,
+  UploadImagePrepareError,
+} from '@/lib/upload-image-plan';
+import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
 import { supabase } from '@/lib/supabase';
@@ -1942,7 +1951,7 @@ export function ProfileV2Screen({ userId }: Props) {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return null;
-    return result.assets[0].uri;
+    return prepareProfilePhoto(result.assets[0]);
   }
 
   async function pickAvatarFromLibrary(): Promise<string | null> {
@@ -1958,7 +1967,23 @@ export function ProfileV2Screen({ userId }: Props) {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return null;
-    return result.assets[0].uri;
+    return prepareProfilePhoto(result.assets[0]);
+  }
+
+  // Sizes the picked photo for upload (lib/upload-images.ts — at most
+  // 1440px, JPEG unless it's already a JPEG/PNG/WebP within limits) before
+  // anything is staged or saved. A photo that can't be used is explained
+  // here and nothing changes: the current (or already-staged) photo stays.
+  async function prepareProfilePhoto(asset: ImagePicker.ImagePickerAsset): Promise<string | null> {
+    try {
+      const prepared = await prepareImageForUpload(asset, PROFILE_PHOTO_RULES);
+      return prepared.uri;
+    } catch (e: unknown) {
+      if (__DEV__) console.warn('[profile photo] preparation failed:', e);
+      const copy = prepareFailureAlert(e instanceof UploadImagePrepareError ? e.code : 'unreadable');
+      Alert.alert(copy.title, copy.message);
+      return null;
+    }
   }
 
   async function launchCamera() {
@@ -2190,7 +2215,7 @@ export function ProfileV2Screen({ userId }: Props) {
             avatarUrl = await uploadAvatar(avatarUriChoice, userId);
           } catch (uploadErr: unknown) {
             const detail = uploadErr instanceof Error ? uploadErr.message : 'unknown';
-            throw new Error(`Avatar upload failed: ${detail}`);
+            throw new ImageUploadFailure(classifyStorageUploadFailure(uploadErr), `Avatar upload failed: ${detail}`);
           }
           uploadedThisAttempt.push({ url: avatarUrl, kind: 'avatar' });
         } else if (avatarRemoveChoice) {
@@ -2205,7 +2230,7 @@ export function ProfileV2Screen({ userId }: Props) {
             heroUrl = await uploadHeroImage(newHeroUri, userId);
           } catch (uploadErr: unknown) {
             const detail = uploadErr instanceof Error ? uploadErr.message : 'unknown';
-            throw new Error(`Banner upload failed: ${detail}`);
+            throw new ImageUploadFailure(classifyStorageUploadFailure(uploadErr), `Banner upload failed: ${detail}`);
           }
           uploadedThisAttempt.push({ url: heroUrl, kind: 'hero' });
         } else if (removeHero && !heroLocked) {
@@ -2463,6 +2488,28 @@ export function ProfileV2Screen({ userId }: Props) {
 
       return await resolveAmbiguousUpdateOutcome();
     } catch (e: unknown) {
+      if (e instanceof ImageUploadFailure) {
+        // A photo upload failed before anything was saved: the profile row
+        // and its current photos are untouched. Edit Profile keeps every
+        // draft (photo included) for Save to retry; a direct avatar change
+        // has no Save to come back to, so it offers Try Again with the same
+        // photo instead of making the collector pick it again (not for a
+        // photo the server refused — the same photo would be refused again).
+        if (__DEV__) console.warn('[handleSave] photo upload failed:', e.kind, e.message);
+        const copy = uploadFailureAlert(e.kind, 'profile_photo');
+        const retryUri = directAvatar?.uri ?? null;
+        if (retryUri && e.kind !== 'rejected') {
+          Alert.alert(copy.title, copy.message, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Try Again', onPress: () => void persistDirectAvatarChange(retryUri, false) },
+          ]);
+        } else if (!directAvatar) {
+          Alert.alert(copy.title, `${copy.message} Your changes are still here.`);
+        } else {
+          Alert.alert(copy.title, copy.message);
+        }
+        return false;
+      }
       Alert.alert('Save failed', e instanceof Error ? e.message : 'Something went wrong.');
       return false;
     } finally {

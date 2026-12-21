@@ -1,6 +1,7 @@
 import { File } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 
+import { storageUploadError } from '@/lib/storage';
 import { supabase } from '@/lib/supabase';
 
 // DM photo attachments (supabase/migrations/
@@ -83,7 +84,8 @@ export async function uploadDmImage(path: string, localUri: string): Promise<voi
   if (!error) return;
   const statusCode = String((error as { statusCode?: string | number }).statusCode ?? '');
   if (statusCode === '409' || /already exists|duplicate/i.test(error.message)) return;
-  throw new Error(error.message);
+  // Status kept so the confirm sheet can tell offline from a refused photo.
+  throw storageUploadError(error);
 }
 
 // Best-effort cleanup after a DEFINITIVELY failed send only. The delete
