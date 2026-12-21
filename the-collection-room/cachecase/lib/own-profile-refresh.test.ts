@@ -11,6 +11,7 @@ import {
   focusRefreshPlan,
   markOwnPostsSeen,
   notifyOwnPostsChanged,
+  ownProfileCacheFresh,
   ownPostsDirty,
   pullToRefreshEnabled,
   showPostsRefreshError,
@@ -81,4 +82,23 @@ test('F9: pull-to-refresh is off while editing or reordering, on otherwise', () 
   assert.equal(pullToRefreshEnabled({ editMode: true, reordering: false }), false);
   assert.equal(pullToRefreshEnabled({ editMode: false, reordering: true }), false);
   assert.equal(pullToRefreshEnabled({ editMode: true, reordering: true }), false);
+});
+
+test('cache freshness: only a copy this session verified, inside the window, skips a refresh', () => {
+  const W = 45_000;
+  const now = 1_000_000;
+  const entry = (o: Partial<{ cachedAt: number; verifiedThisSession: boolean; forcedStale: boolean }>) => ({
+    cachedAt: now - 5_000, verifiedThisSession: true, forcedStale: false, ...o,
+  });
+  assert.equal(ownProfileCacheFresh(entry({}), now, W), true);
+  // Restored from device storage on a cold launch: shown, never fresh — even 5 s old.
+  assert.equal(ownProfileCacheFresh(entry({ verifiedThisSession: false }), now, W), false);
+  assert.equal(ownProfileCacheFresh(entry({ cachedAt: now - W }), now, W), false);
+  assert.equal(ownProfileCacheFresh(entry({ cachedAt: 0 }), now, W), false); // invalidated
+  assert.equal(ownProfileCacheFresh(entry({ forcedStale: true }), now, W), false);
+});
+
+test('stale deleted content: a restored cache always gets a full refresh on the next focus', () => {
+  const cacheFresh = ownProfileCacheFresh({ cachedAt: 999_000, verifiedThisSession: false, forcedStale: false }, 1_000_000, 45_000);
+  assert.equal(focusRefreshPlan({ isOwnProfile: true, cacheFresh, postsDirty: false }), 'full');
 });

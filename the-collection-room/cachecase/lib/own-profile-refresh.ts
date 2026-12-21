@@ -66,6 +66,25 @@ export function _resetOwnPostsSignalForTests(): void {
   listeners.clear();
 }
 
+// ── Cache freshness ─────────────────────────────────────────────────────────
+// Whether the own-profile cache (lib/own-profile-cache.ts) is fresh enough to
+// skip a refresh. Only a copy THIS app session wrote — from a real server
+// load — can be: a copy restored from device storage on a cold launch was
+// last checked against the server by an earlier session, so it still paints
+// immediately (and offline) but is always revalidated.
+// Stale deleted content (2026-12-21): a restored copy under the 45 s window
+// used to count as fresh, so a cold launch skipped every server load and the
+// Profile kept showing what had since been deleted — e.g. a deleted
+// account's card inside the owner's card share — for as long as it stayed
+// open. Invalidation (cachedAt 0, or forcedStale) is never fresh.
+export function ownProfileCacheFresh(
+  entry: { cachedAt: number; verifiedThisSession: boolean; forcedStale: boolean },
+  now: number,
+  windowMs: number,
+): boolean {
+  return entry.verifiedThisSession && !entry.forcedStale && entry.cachedAt > 0 && now - entry.cachedAt < windowMs;
+}
+
 // ── Refresh decisions ───────────────────────────────────────────────────────
 export type FocusRefreshPlan = 'full' | 'posts' | 'none';
 
