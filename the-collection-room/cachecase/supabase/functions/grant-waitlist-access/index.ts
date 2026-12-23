@@ -43,11 +43,11 @@
 
 import { generateInviteCode, hashInviteCode, normalizeInviteCode } from '../_shared/invite-code.ts';
 import { requireAdmin } from '../_shared/admin-auth.ts';
+import { inviteEmail } from '../_shared/invite-email.ts';
 import { handleCorsPreflight, jsonResponse, serviceRoleClient } from '../_shared/registry-image.ts';
 import { sendResendEmail, type EmailResult } from '../_shared/resend.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const INVITE_LIFETIME_DAYS = 14; // Display only — the DB function sets the actual expiry.
 
 type RpcRow = {
   outcome: 'granted' | 'regenerated' | 'not_found' | 'onboarded' | 'already_granted' | 'not_granted';
@@ -57,36 +57,6 @@ type RpcRow = {
   access_granted_at: string | null;
   access_code_expires_at: string | null;
 };
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function inviteEmail(name: string, code: string) {
-  const text =
-    `Hi ${name},\n\n` +
-    `You're in. Your invite-only access to CacheCase is ready.\n\n` +
-    `Your access code:\n\n${code}\n\n` +
-    `You'll enter this code when you create your CacheCase account.\n\n` +
-    `This invite expires in ${INVITE_LIFETIME_DAYS} days.\n\n` +
-    `The CacheCase team`;
-  const html =
-    `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111;max-width:480px">` +
-    `<p>Hi ${escapeHtml(name)},</p>` +
-    `<p>You're in. Your invite-only access to CacheCase is ready.</p>` +
-    `<p style="margin-bottom:4px">Your access code:</p>` +
-    `<p style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:2px;margin-top:0">${code}</p>` +
-    `<p>You'll enter this code when you create your CacheCase account.</p>` +
-    `<p>This invite expires in ${INVITE_LIFETIME_DAYS} days.</p>` +
-    `<p>The CacheCase team</p>` +
-    `</div>`;
-  return { subject: 'Your CacheCase invite is ready', text, html };
-}
 
 function signupFields(row: RpcRow, signupId: string) {
   return {
@@ -188,7 +158,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // 'granted' | 'regenerated' — the new hash is committed. Send the email.
-  const message = inviteEmail(row.name ?? 'there', code);
+  const message = inviteEmail(row.name, code); // name fallback: "there"
   const delivery: EmailResult = row.email
     ? await sendResendEmail({ to: row.email, ...message })
     : { sent: false, reason: 'resend_rejected' };

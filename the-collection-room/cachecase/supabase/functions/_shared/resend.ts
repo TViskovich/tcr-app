@@ -39,6 +39,8 @@ export async function sendResendEmail(message: {
   text: string;
   html: string;
   from?: string;
+  // Resend's Reply-To field (grant-waitlist-access sets it); omitted otherwise.
+  reply_to?: string | string[];
   // A caller with its own dedicated key (moderation-monitor) passes it here;
   // everyone else uses RESEND_API_KEY. Never sent anywhere but the header.
   apiKey?: string;
