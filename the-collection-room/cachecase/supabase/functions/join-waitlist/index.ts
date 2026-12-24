@@ -68,8 +68,8 @@ async function sendConfirmationEmail(name: string, email: string): Promise<void>
         subject: "You're on the CacheCase waitlist",
         text:
           `Hi ${name},\n\n` +
-          `You're officially on the CacheCase waitlist. Public onboarding opens ` +
-          `November 2026 — we'll email you again as soon as your access is granted.\n\n` +
+          `You're officially on the CacheCase waitlist. CacheCase is currently invite-only, ` +
+          `and we're sending invitations in waves — we'll email you again as soon as your access is granted.\n\n` +
           `Thanks for your patience,\nThe CacheCase team`,
       }),
     });
