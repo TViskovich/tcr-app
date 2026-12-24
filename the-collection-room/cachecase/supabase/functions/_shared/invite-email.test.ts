@@ -7,7 +7,9 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 
 import { generateInviteCode, normalizeInviteCode } from './invite-code.ts';
+import { APP_STORE_BADGE_PNG_BASE64, APP_STORE_BADGE_PNG_SHA256, APP_STORE_BADGE_PNG_SIZE } from './app-store-badge.ts';
 import {
+  APP_STORE_BADGE_CID,
   APP_STORE_URL,
   INVITE_LIFETIME_DAYS,
   INVITE_REPLY_TO,
@@ -87,8 +89,9 @@ Deno.test('apart from the download section, the approved copy is unchanged', () 
 
 Deno.test('HTML shows the same copy as the plain text', () => {
   const { html, text } = inviteEmail('Sam', CODE);
-  // The HTML shows the button label; the URL is the button's href.
-  assertEquals(visibleText(html), text.replace(`: ${LISTING}`, ''));
+  // In HTML the plain-text download line is the badge (an image) plus the
+  // visible text link; the URL is their href.
+  assertEquals(visibleText(html), text.replace(`Download on the App Store: ${LISTING}`, "Can't see the badge? Open the App Store listing"));
 });
 
 Deno.test('HTML bolds Collection, The Top 9 and the code label', () => {
@@ -149,8 +152,9 @@ Deno.test('HTML is a complete, accessible email document', () => {
   assertStringIncludes(html, 'max-width:560px');
   // Every layout table is marked presentational for screen readers.
   assertEquals(html.match(/<table /g)?.length, html.match(/<table role="presentation"/g)?.length);
-  assert(!/<img/i.test(html), 'no images (the button is text, so it shows even with images blocked)');
-  assertEquals(html.match(/https?:\/\/[^"\s<]+/g), [LISTING], 'the App Store listing is the only link');
+  assertEquals(html.match(/<img\b[^>]*>/g)?.length, 1, 'one image: the badge');
+  assert(!/<img[^>]+src="https?:/i.test(html), 'no remote images');
+  assertEquals(html.match(/https?:\/\/[^"\s<]+/g), [LISTING, LISTING], 'only the App Store listing is linked (badge and text link)');
 });
 
 Deno.test('Resend request: sender is WAITLIST_FROM_EMAIL, Reply-To is info@cachecase.com', async () => {
@@ -179,7 +183,10 @@ Deno.test('Resend request: sender is WAITLIST_FROM_EMAIL, Reply-To is info@cache
     assertEquals(body.reply_to, 'info@cachecase.com');
     assertEquals(body.subject, "You're in! Welcome to cachecase");
     assertEquals(body.to, 'recipient@example.test');
-    assertEquals(Object.keys(body).sort(), ['from', 'html', 'reply_to', 'subject', 'text', 'to']);
+    assertEquals(Object.keys(body).sort(), ['attachments', 'from', 'html', 'reply_to', 'subject', 'text', 'to']);
+    assertEquals(body.attachments, [
+      { filename: 'app-store-badge.png', content: APP_STORE_BADGE_PNG_BASE64, content_type: 'image/png', content_id: 'app-store-badge' },
+    ]);
   } finally {
     globalThis.fetch = realFetch;
     for (const [k, v] of Object.entries(saved)) v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
@@ -189,14 +196,14 @@ Deno.test('Resend request: sender is WAITLIST_FROM_EMAIL, Reply-To is info@cache
 Deno.test('App Store link: the public HTTPS listing, never an app deep link', () => {
   assertEquals(APP_STORE_URL, LISTING);
   const { html, text } = inviteEmail('Sam', CODE);
-  assertEquals(html.split(`<a href="${LISTING}" target="_blank" rel="noopener"`).length, 2, 'one button link');
+  assertEquals(html.split(`<a href="${LISTING}" target="_blank" rel="noopener"`).length, 3, 'badge link and text link');
   assert(text.includes(`\n\nDownload on the App Store: ${LISTING}\n\n`), 'full URL in plain text');
   for (const body of [html, text]) {
     assert(!/cachecase:\/\/|itms(-apps)?:|exp:\/\//.test(body), 'no custom-scheme links');
   }
 });
 
-Deno.test('the button sits directly below the code, then the instruction, then the expiry line', () => {
+Deno.test('the badge sits directly below the code, then the text link, instruction and expiry line', () => {
   const { html } = inviteEmail('Sam', CODE);
   const at = (s: string) => {
     const i = html.indexOf(s);
@@ -204,25 +211,45 @@ Deno.test('the button sits directly below the code, then the instruction, then t
     return i;
   };
   const code = at(`>${CODE}</span>`);
-  const button = at(`href="${LISTING}"`);
+  const badge = at(`<img src="cid:${APP_STORE_BADGE_CID}"`);
+  const fallback = at("Can&#39;t see the badge? Open the App Store listing</a>");
   const instruction = at('To get started, download cachecase, create your account, and enter your access code.');
   const expiry = at('Enter this code when you create your cachecase account (it expires in 14 days).');
-  assert(code < button && button < instruction && instruction < expiry, 'order');
-  // Nothing but the closing of the code block comes between the code and the button table.
-  const buttonTable = at('<table role="presentation" align="center"');
-  assert(buttonTable < button, 'href is inside the button table');
-  assertEquals(html.slice(code, buttonTable).replace(/<\/?(span|td|tr|table)\b[^>]*>/g, ''), `>${CODE}`);
+  assert(code < badge && badge < fallback && fallback < instruction && instruction < expiry, 'order');
+  // Nothing but the closing of the code block comes between the code and the badge table.
+  const badgeTable = at('<table role="presentation" align="center"');
+  assert(badgeTable < badge, 'badge is inside its centered table');
+  assertEquals(html.slice(code, badgeTable).replace(/<\/?(span|td|tr|table)\b[^>]*>/g, ''), `>${CODE}`);
 });
 
-Deno.test('the button is a 48px-tall, high-contrast, text-only link that works without images', () => {
+Deno.test('the badge: linked, centered, 170 px, responsive, with alt text', () => {
   const { html } = inviteEmail('Sam', CODE);
-  const a = html.match(/<a href="[^"]*"[^>]*style="([^"]*)">([^<]*)<\/a>/);
-  assert(a, 'button link present');
-  assertEquals(a[2], 'Download on the App Store');
-  for (const rule of ['display:inline-block', 'padding:14px 28px', 'line-height:20px', 'color:#ffffff', 'text-decoration:none']) {
-    assertStringIncludes(a[1], rule);
+  const m = html.match(/<td align="center"><a href="([^"]*)" target="_blank" rel="noopener"[^>]*>(<img [^>]*>)<\/a><\/td>/);
+  assert(m, 'badge image wrapped in a link, in a centered cell');
+  assertEquals(m[1], LISTING);
+  const img = m[2];
+  for (const attr of [`src="cid:${APP_STORE_BADGE_CID}"`, 'width="170"', 'height="57"', 'alt="Download on the App Store"']) {
+    assertStringIncludes(img, attr);
   }
-  assertStringIncludes(html, '<td align="center" bgcolor="#111111" style="border-radius:8px;background-color:#111111;">');
+  for (const rule of ['display:block', 'width:170px', 'max-width:100%', 'height:auto', 'border:0']) assertStringIncludes(img, rule);
+  // Apple: at least 40 px tall onscreen; 170 px wide keeps the badge's 2.99:1 shape at ~57 px.
+  const shownHeight = (170 * APP_STORE_BADGE_PNG_SIZE.height) / APP_STORE_BADGE_PNG_SIZE.width;
+  assert(shownHeight >= 40 && Math.abs(shownHeight - 57) < 0.5, `height ${shownHeight}`);
+});
+
+Deno.test('the badge is Apple\'s artwork, attached inline and referenced by cid', async () => {
+  const { html, attachments } = inviteEmail('Sam', CODE);
+  assertEquals(attachments.length, 1);
+  const [a] = attachments;
+  assertEquals([a.filename, a.content_type, a.content_id], ['app-store-badge.png', 'image/png', APP_STORE_BADGE_CID]);
+  assertEquals(html.split(`cid:${a.content_id}`).length, 2, 'the HTML references the attachment once');
+  const png = Uint8Array.from(atob(a.content), (c) => c.charCodeAt(0));
+  assertEquals([...png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], 'PNG signature');
+  const view = new DataView(png.buffer);
+  assertEquals({ width: view.getUint32(16), height: view.getUint32(20) }, APP_STORE_BADGE_PNG_SIZE);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', png));
+  assertEquals([...digest].map((b) => b.toString(16).padStart(2, '0')).join(''), APP_STORE_BADGE_PNG_SHA256, 'the recorded artwork');
+  assert(png.length < 20_000, 'small enough to inline');
 });
 
 Deno.test('the code and the link are independent', () => {

@@ -41,6 +41,9 @@ export async function sendResendEmail(message: {
   from?: string;
   // Resend's Reply-To field (grant-waitlist-access sets it); omitted otherwise.
   reply_to?: string | string[];
+  // Resend's attachments (grant-waitlist-access sends its App Store badge as
+  // an inline image: content_id is referenced from the HTML as cid:<id>).
+  attachments?: { filename: string; content: string; content_type?: string; content_id?: string }[];
   // A caller with its own dedicated key (moderation-monitor) passes it here;
   // everyone else uses RESEND_API_KEY. Never sent anywhere but the header.
   apiKey?: string;

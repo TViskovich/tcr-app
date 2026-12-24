@@ -3,9 +3,12 @@
 // sending anything. The approved copy lives in COPY once; both bodies are
 // rendered from it so they cannot drift apart. Only the recipient's name and
 // the access code are dynamic, and both are HTML-escaped in the HTML body.
-// Below the code: a "Download on the App Store" button (a plain HTTPS link,
-// no image, no app deep link) and a one-line instruction; the plain text
-// carries the full URL.
+// Below the code: Apple's official "Download on the App Store" badge, sent as
+// an inline (cid:) PNG attachment and linked to the listing over plain HTTPS
+// (no app deep link), a visible text link for clients that block images, and
+// a one-line instruction. The plain text carries the full URL.
+
+import { APP_STORE_BADGE_PNG_BASE64 } from './app-store-badge.ts';
 
 // Display only — the database function grant_waitlist_access sets the real
 // expiry (access_granted_at + interval '14 days', migration 20261005140000).
@@ -24,7 +27,17 @@ const NAME_FALLBACK = 'there'; // "Hi there,"
 // app.cachecase — the ascAppId in eas.json). Constant: never built from the
 // code or any other input.
 export const APP_STORE_URL = 'https://apps.apple.com/app/id6806149938';
-const APP_STORE_LABEL = 'Download on the App Store';
+const APP_STORE_LABEL = 'Download on the App Store'; // plain text, and the badge's alt text
+const BADGE_FALLBACK = "Can't see the badge? Open the App Store listing";
+// Inline attachment the HTML references as cid:app-store-badge. Field names are
+// Resend's REST attachment fields.
+export const APP_STORE_BADGE_CID = 'app-store-badge';
+const BADGE_ATTACHMENT = {
+  filename: 'app-store-badge.png',
+  content: APP_STORE_BADGE_PNG_BASE64,
+  content_type: 'image/png',
+  content_id: APP_STORE_BADGE_CID,
+};
 const DOWNLOAD_INSTRUCTION = 'To get started, download cachecase, create your account, and enter your access code.';
 
 // **…** marks bold. {name}, {access_code} and {days} are filled in at render
@@ -122,20 +135,26 @@ export function inviteEmail(name: string | null | undefined, code: string) {
     `font-family:${MONO};font-size:20px;line-height:1.4;font-weight:700;letter-spacing:0.5px;color:#111111;text-align:center;">` +
     `<span style="-webkit-user-select:all;user-select:all;">${escapeHtml(code)}</span>` +
     `</td></tr></table>` +
-    // App Store button: a table cell with a background color plus a padded
-    // link, so it renders as a button in Apple Mail, Gmail and Outlook (where
-    // Outlook ignores the link padding, the cell color still shows). 48px tall.
-    `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 12px auto;">` +
-    `<tr><td align="center" bgcolor="#111111" style="border-radius:8px;background-color:#111111;">` +
-    `<a href="${escapeHtml(APP_STORE_URL)}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 28px;` +
-    `border:1px solid #111111;border-radius:8px;font-family:${FONT};font-size:16px;line-height:20px;font-weight:700;` +
-    `color:#ffffff;text-decoration:none;">${escapeHtml(APP_STORE_LABEL)}</a>` +
+    // Apple's badge, centered under the code: 170 px wide (57 px tall; Apple's
+    // onscreen minimum is 40 px), shrinking with the card on narrow screens.
+    // The 16 px gap above and 14 px below keep Apple's clear space (1/4 of the
+    // badge height). The PNG is 3x for sharp rendering.
+    `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 14px auto;">` +
+    `<tr><td align="center">` +
+    `<a href="${escapeHtml(APP_STORE_URL)}" target="_blank" rel="noopener" style="display:inline-block;text-decoration:none;">` +
+    `<img src="cid:${APP_STORE_BADGE_CID}" width="170" height="57" alt="${escapeHtml(APP_STORE_LABEL)}" ` +
+    `style="display:block;width:170px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;">` +
+    `</a>` +
     `</td></tr></table>` +
+    // Always visible, so the listing is one tap away even with images blocked.
+    `<p style="margin:0 0 8px 0;font-size:13px;line-height:1.5;color:#52525b;text-align:center;">` +
+    `<a href="${escapeHtml(APP_STORE_URL)}" target="_blank" rel="noopener" style="color:#111111;text-decoration:underline;">${escapeHtml(BADGE_FALLBACK)}</a>` +
+    `</p>` +
     `<p style="margin:0 0 24px 0;font-size:14px;line-height:1.5;color:#52525b;text-align:center;">${rich(DOWNLOAD_INSTRUCTION)}</p>` +
     outro.map(para).join('') +
     `</td></tr></table>` +
     `</td></tr></table>` +
     `</body></html>`;
 
-  return { subject: INVITE_SUBJECT, text, html, reply_to: INVITE_REPLY_TO };
+  return { subject: INVITE_SUBJECT, text, html, reply_to: INVITE_REPLY_TO, attachments: [BADGE_ATTACHMENT] };
 }
