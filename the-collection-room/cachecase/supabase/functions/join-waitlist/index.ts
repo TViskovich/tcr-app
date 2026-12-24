@@ -34,6 +34,7 @@
 // the email.
 
 import { handleCorsPreflight, jsonResponse, serviceRoleClient } from '../_shared/registry-image.ts';
+import { waitlistConfirmationEmail } from '../_shared/waitlist-confirmation-email.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_NAME_LENGTH = 100;
@@ -65,12 +66,7 @@ async function sendConfirmationEmail(name: string, email: string): Promise<void>
       body: JSON.stringify({
         from: fromEmail,
         to: email,
-        subject: "You're on the CacheCase waitlist",
-        text:
-          `Hi ${name},\n\n` +
-          `You're officially on the CacheCase waitlist. CacheCase is currently invite-only, ` +
-          `and we're sending invitations in waves — we'll email you again as soon as your access is granted.\n\n` +
-          `Thanks for your patience,\nThe CacheCase team`,
+        ...waitlistConfirmationEmail(name),
       }),
     });
 
