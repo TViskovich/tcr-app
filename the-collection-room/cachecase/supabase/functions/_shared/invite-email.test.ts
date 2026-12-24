@@ -7,13 +7,30 @@
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
 
 import { generateInviteCode, normalizeInviteCode } from './invite-code.ts';
-import { INVITE_LIFETIME_DAYS, INVITE_REPLY_TO, INVITE_SUBJECT, greetingName, inviteEmail } from './invite-email.ts';
+import {
+  APP_STORE_URL,
+  INVITE_LIFETIME_DAYS,
+  INVITE_REPLY_TO,
+  INVITE_SUBJECT,
+  greetingName,
+  inviteEmail,
+} from './invite-email.ts';
 import { sendResendEmail } from './resend.ts';
 
 const CODE = 'ABCDE-FGHJK-MNPQR-STVWX'; // placeholder in the display shape
 
-// The approved copy, verbatim (bold markers dropped in plain text).
-const expectedText = (name: string, code: string) =>
+const LISTING = 'https://apps.apple.com/app/id6806149938'; // public listing, app ID 6806149938
+
+// The new download section, in plain text: the full URL, then the instruction.
+const DOWNLOAD_BLOCK = `Download on the App Store: ${LISTING}
+
+To get started, download cachecase, create your account, and enter your access code.
+
+`;
+
+// The approved copy, verbatim (bold markers dropped in plain text), as it was
+// before the download section was added.
+const approvedText = (name: string, code: string) =>
   `Hi ${name},
 
 After months of building, we're finally ready to hand you the keys. You're in the first wave of early access to cachecase — the first app built for the collector, built for the showcase.
@@ -31,6 +48,10 @@ We've got a massive roadmap rolling out every quarter to build the home collecto
 Welcome to the showcase.
 
 — The cachecase team`;
+
+// The approved copy with the download section inserted right after the code.
+const expectedText = (name: string, code: string) =>
+  approvedText(name, code).replace(`\n\n${code}\n\n`, `\n\n${code}\n\n${DOWNLOAD_BLOCK}`);
 
 const visibleText = (html: string) =>
   html
@@ -54,13 +75,20 @@ Deno.test('the stated expiry is the configured 14 days', () => {
   assertEquals(INVITE_LIFETIME_DAYS, 14);
 });
 
-Deno.test('plain text is the approved copy exactly', () => {
+Deno.test('plain text is the approved copy plus the download section, exactly', () => {
   assertEquals(inviteEmail('Sam', CODE).text, expectedText('Sam', CODE));
+});
+
+Deno.test('apart from the download section, the approved copy is unchanged', () => {
+  const { text } = inviteEmail('Sam', CODE);
+  assertEquals(text.split(DOWNLOAD_BLOCK).length, 2, 'download section appears exactly once');
+  assertEquals(text.replace(DOWNLOAD_BLOCK, ''), approvedText('Sam', CODE));
 });
 
 Deno.test('HTML shows the same copy as the plain text', () => {
   const { html, text } = inviteEmail('Sam', CODE);
-  assertEquals(visibleText(html), text);
+  // The HTML shows the button label; the URL is the button's href.
+  assertEquals(visibleText(html), text.replace(`: ${LISTING}`, ''));
 });
 
 Deno.test('HTML bolds Collection, The Top 9 and the code label', () => {
@@ -121,7 +149,8 @@ Deno.test('HTML is a complete, accessible email document', () => {
   assertStringIncludes(html, 'max-width:560px');
   // Every layout table is marked presentational for screen readers.
   assertEquals(html.match(/<table /g)?.length, html.match(/<table role="presentation"/g)?.length);
-  assert(!/<img|https?:\/\//.test(html), 'no images or external links');
+  assert(!/<img/i.test(html), 'no images (the button is text, so it shows even with images blocked)');
+  assertEquals(html.match(/https?:\/\/[^"\s<]+/g), [LISTING], 'the App Store listing is the only link');
 });
 
 Deno.test('Resend request: sender is WAITLIST_FROM_EMAIL, Reply-To is info@cachecase.com', async () => {
@@ -154,5 +183,58 @@ Deno.test('Resend request: sender is WAITLIST_FROM_EMAIL, Reply-To is info@cache
   } finally {
     globalThis.fetch = realFetch;
     for (const [k, v] of Object.entries(saved)) v === undefined ? Deno.env.delete(k) : Deno.env.set(k, v);
+  }
+});
+
+Deno.test('App Store link: the public HTTPS listing, never an app deep link', () => {
+  assertEquals(APP_STORE_URL, LISTING);
+  const { html, text } = inviteEmail('Sam', CODE);
+  assertEquals(html.split(`<a href="${LISTING}" target="_blank" rel="noopener"`).length, 2, 'one button link');
+  assert(text.includes(`\n\nDownload on the App Store: ${LISTING}\n\n`), 'full URL in plain text');
+  for (const body of [html, text]) {
+    assert(!/cachecase:\/\/|itms(-apps)?:|exp:\/\//.test(body), 'no custom-scheme links');
+  }
+});
+
+Deno.test('the button sits directly below the code, then the instruction, then the expiry line', () => {
+  const { html } = inviteEmail('Sam', CODE);
+  const at = (s: string) => {
+    const i = html.indexOf(s);
+    assert(i >= 0, `missing: ${s}`);
+    return i;
+  };
+  const code = at(`>${CODE}</span>`);
+  const button = at(`href="${LISTING}"`);
+  const instruction = at('To get started, download cachecase, create your account, and enter your access code.');
+  const expiry = at('Enter this code when you create your cachecase account (it expires in 14 days).');
+  assert(code < button && button < instruction && instruction < expiry, 'order');
+  // Nothing but the closing of the code block comes between the code and the button table.
+  const buttonTable = at('<table role="presentation" align="center"');
+  assert(buttonTable < button, 'href is inside the button table');
+  assertEquals(html.slice(code, buttonTable).replace(/<\/?(span|td|tr|table)\b[^>]*>/g, ''), `>${CODE}`);
+});
+
+Deno.test('the button is a 48px-tall, high-contrast, text-only link that works without images', () => {
+  const { html } = inviteEmail('Sam', CODE);
+  const a = html.match(/<a href="[^"]*"[^>]*style="([^"]*)">([^<]*)<\/a>/);
+  assert(a, 'button link present');
+  assertEquals(a[2], 'Download on the App Store');
+  for (const rule of ['display:inline-block', 'padding:14px 28px', 'line-height:20px', 'color:#ffffff', 'text-decoration:none']) {
+    assertStringIncludes(a[1], rule);
+  }
+  assertStringIncludes(html, '<td align="center" bgcolor="#111111" style="border-radius:8px;background-color:#111111;">');
+});
+
+Deno.test('the code and the link are independent', () => {
+  const linkSection = (html: string) => html.slice(html.indexOf('<table role="presentation" align="center"'), html.indexOf('To get started'));
+  const a = inviteEmail('Sam', CODE);
+  const other = generateInviteCode();
+  const b = inviteEmail('Sam', other);
+  assertEquals(linkSection(a.html), linkSection(b.html), 'the link section does not depend on the code');
+  assert(!linkSection(a.html).includes(CODE) && !linkSection(b.html).includes(other), 'no code in the link');
+  for (const [m, code] of [[a, CODE], [b, other]] as const) {
+    assertEquals(m.html.split(code).length, 2, 'code appears once in HTML');
+    assertEquals(m.text.split(code).length, 2, 'code appears once in plain text');
+    assert(!m.html.includes(`${code}</a>`) && !m.html.includes(`href="${code}`), 'the code is not a link');
   }
 });

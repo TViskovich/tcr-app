@@ -3,6 +3,9 @@
 // sending anything. The approved copy lives in COPY once; both bodies are
 // rendered from it so they cannot drift apart. Only the recipient's name and
 // the access code are dynamic, and both are HTML-escaped in the HTML body.
+// Below the code: a "Download on the App Store" button (a plain HTTPS link,
+// no image, no app deep link) and a one-line instruction; the plain text
+// carries the full URL.
 
 // Display only — the database function grant_waitlist_access sets the real
 // expiry (access_granted_at + interval '14 days', migration 20261005140000).
@@ -16,6 +19,13 @@ export const INVITE_SUBJECT = "You're in! Welcome to cachecase";
 export const INVITE_REPLY_TO = 'info@cachecase.com';
 
 const NAME_FALLBACK = 'there'; // "Hi there,"
+
+// CacheCase's public App Store listing (app ID 6806149938, bundle
+// app.cachecase — the ascAppId in eas.json). Constant: never built from the
+// code or any other input.
+export const APP_STORE_URL = 'https://apps.apple.com/app/id6806149938';
+const APP_STORE_LABEL = 'Download on the App Store';
+const DOWNLOAD_INSTRUCTION = 'To get started, download cachecase, create your account, and enter your access code.';
 
 // **…** marks bold. {name}, {access_code} and {days} are filled in at render
 // time; the access code is its own block below, not part of a paragraph.
@@ -67,7 +77,14 @@ export function inviteEmail(name: string | null | undefined, code: string) {
   const intro = INTRO.map((l) => fill(l, who));
   const outro = OUTRO.map((l) => fill(l, who));
 
-  const text = [...intro.map(plain), plain(CODE_LABEL), code, ...outro.map(plain)].join('\n\n');
+  const text = [
+    ...intro.map(plain),
+    plain(CODE_LABEL),
+    code,
+    `${APP_STORE_LABEL}: ${APP_STORE_URL}`,
+    DOWNLOAD_INSTRUCTION,
+    ...outro.map(plain),
+  ].join('\n\n');
 
   const para = (l: string) => `<p style="${P}">${rich(l)}</p>`;
   const html =
@@ -105,6 +122,16 @@ export function inviteEmail(name: string | null | undefined, code: string) {
     `font-family:${MONO};font-size:20px;line-height:1.4;font-weight:700;letter-spacing:0.5px;color:#111111;text-align:center;">` +
     `<span style="-webkit-user-select:all;user-select:all;">${escapeHtml(code)}</span>` +
     `</td></tr></table>` +
+    // App Store button: a table cell with a background color plus a padded
+    // link, so it renders as a button in Apple Mail, Gmail and Outlook (where
+    // Outlook ignores the link padding, the cell color still shows). 48px tall.
+    `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto 12px auto;">` +
+    `<tr><td align="center" bgcolor="#111111" style="border-radius:8px;background-color:#111111;">` +
+    `<a href="${escapeHtml(APP_STORE_URL)}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 28px;` +
+    `border:1px solid #111111;border-radius:8px;font-family:${FONT};font-size:16px;line-height:20px;font-weight:700;` +
+    `color:#ffffff;text-decoration:none;">${escapeHtml(APP_STORE_LABEL)}</a>` +
+    `</td></tr></table>` +
+    `<p style="margin:0 0 24px 0;font-size:14px;line-height:1.5;color:#52525b;text-align:center;">${rich(DOWNLOAD_INSTRUCTION)}</p>` +
     outro.map(para).join('') +
     `</td></tr></table>` +
     `</td></tr></table>` +
