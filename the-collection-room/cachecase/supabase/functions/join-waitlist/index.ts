@@ -31,10 +31,12 @@
 // fails to send (missing secrets, Resend API error, network failure), the
 // signup is NOT rolled back — it's logged and the caller still gets a
 // success response, since the signup itself is the source of truth, not
-// the email.
+// the email. The email goes through the shared Resend sender
+// (./confirmation.ts → _shared/resend.ts), so its local RESEND_API_URL
+// override applies here too and local testing never reaches Resend.
 
 import { handleCorsPreflight, jsonResponse, serviceRoleClient } from '../_shared/registry-image.ts';
-import { waitlistConfirmationEmail } from '../_shared/waitlist-confirmation-email.ts';
+import { sendWaitlistConfirmationEmail } from './confirmation.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_NAME_LENGTH = 100;
@@ -46,38 +48,6 @@ const MAX_EMAIL_LENGTH = 254;
 // PostgrestError.code — the signal that waitlist_signups_normalized_email_key
 // rejected this insert as a duplicate, not any other kind of failure.
 const UNIQUE_VIOLATION = '23505';
-
-async function sendConfirmationEmail(name: string, email: string): Promise<void> {
-  const apiKey = Deno.env.get('RESEND_API_KEY');
-  const fromEmail = Deno.env.get('WAITLIST_FROM_EMAIL');
-
-  if (!apiKey || !fromEmail) {
-    console.error('[join-waitlist] RESEND_API_KEY or WAITLIST_FROM_EMAIL not set; skipping confirmation email');
-    return;
-  }
-
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: email,
-        ...waitlistConfirmationEmail(name),
-      }),
-    });
-
-    if (!res.ok) {
-      const body = await res.text();
-      console.error('[join-waitlist] Resend send failed:', res.status, body);
-    }
-  } catch (err) {
-    console.error('[join-waitlist] Resend request threw:', err instanceof Error ? err.message : err);
-  }
-}
 
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsPreflight(req);
@@ -119,7 +89,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ status: 'failed', reason: 'signup_failed' }, 500);
   }
 
-  await sendConfirmationEmail(name, email);
+  await sendWaitlistConfirmationEmail(name, email);
 
   return jsonResponse({ status: 'ok', result: 'waitlisted' }, 200);
 });
