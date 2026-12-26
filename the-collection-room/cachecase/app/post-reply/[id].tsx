@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, usePreventRemove, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { fetchPostImages } from '@/components/feed/post-card';
@@ -354,25 +354,22 @@ export default function PostReplyScreen() {
 
   // Guards every dismissal path uniformly — Cancel button, hardware back,
   // AND the modal's own swipe-to-dismiss gesture all funnel through
-  // React Navigation's beforeRemove event, so there's exactly one place
-  // that decides whether unsaved text needs a confirmation, not three.
-  // Not fired by a successful submit's own router.back() below, since that
-  // call is preceded by clearing `body` first (see handleSubmit).
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      if (!hasUnsavedText) return;
-      e.preventDefault();
-      Alert.alert('Discard reply?', 'Your reply hasn’t been posted yet.', [
-        { text: 'Keep Editing', style: 'cancel' },
-        {
-          text: 'Discard',
-          style: 'destructive',
-          onPress: () => navigation.dispatch(e.data.action),
+  // usePreventRemove, so there's exactly one place that decides whether
+  // unsaved text needs a confirmation, not three. A successful submit's own
+  // router.back() below calls disablePrevention first (see handleSubmit).
+  const disablePrevention = usePreventRemove(hasUnsavedText, ({ repeat }) => {
+    Alert.alert('Discard reply?', 'Your reply hasn’t been posted yet.', [
+      { text: 'Keep Editing', style: 'cancel' },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          setBody('');
+          repeat();
         },
-      ]);
-    });
-    return unsubscribe;
-  }, [navigation, hasUnsavedText]);
+      },
+    ]);
+  });
 
   async function handleSubmit() {
     if (!currentUserId || !trimmed || !target || submittingRef.current) return;
@@ -397,10 +394,11 @@ export default function PostReplyScreen() {
         });
       }
 
-      // Cleared before navigating back so the beforeRemove guard above
-      // (which only fires on hasUnsavedText) never intercepts this,
-      // deliberate, already-confirmed dismissal.
+      // Cleared, and the usePreventRemove guard above disabled, before
+      // navigating back so it never intercepts this deliberate,
+      // already-confirmed dismissal.
       setBody('');
+      disablePrevention();
       router.back();
     } catch (e) {
       // Composer stays open, typed text is untouched (body is never

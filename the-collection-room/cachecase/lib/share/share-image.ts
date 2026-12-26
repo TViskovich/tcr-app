@@ -158,7 +158,7 @@ export async function shareJpegFromPngBase64(base64: string): Promise<string | n
   const png = new File(SHARE_DIR, `${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
   try {
     SHARE_DIR.create({ intermediates: true, idempotent: true });
-    png.write(base64.replace(/\s/g, ''), { encoding: 'base64' });
+    await png.write(base64.replace(/\s/g, ''), { encoding: 'base64' });
     const encoded = await manipulateAsync(png.uri, [], { compress: 0.9, format: SaveFormat.JPEG });
     return track(encoded.uri);
   } catch (e) {

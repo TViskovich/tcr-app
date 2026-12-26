@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Swipeable } from 'react-native-gesture-handler';
+import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ChatAvatar } from '@/components/conversation/chat-avatar';
@@ -662,7 +662,7 @@ function ConversationRow({
   // pages back to Arrivals instead. An open row still closes on tap.
   leaveRightSwipes?: boolean;
 }) {
-  const swipeableRef = useRef<Swipeable>(null);
+  const swipeableRef = useRef<SwipeableMethods>(null);
   const isGroup = item.kind === 'group';
   const displayName = isGroup ? (item.groupTitle ?? 'Group') : item.otherDisplayName || item.otherUsername;
 
@@ -689,7 +689,7 @@ function ConversationRow({
       )}
       overshootRight={false}
       rightThreshold={40}
-      dragOffsetFromLeftEdge={leaveRightSwipes ? Number.MAX_SAFE_INTEGER : undefined}>
+      dragOffsetFromLeft={leaveRightSwipes ? Number.MAX_SAFE_INTEGER : undefined}>
       <Pressable
         onPress={onPress}
         style={({ pressed }) => [styles.card, item.unread && styles.cardUnread, pressed && styles.cardPressed]}

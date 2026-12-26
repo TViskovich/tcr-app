@@ -16,9 +16,10 @@ const { StackRouter } = require('expo-router/build/react-navigation/routers/Stac
 
 type Route = { key: string; name: string; params?: Record<string, unknown> };
 const routeNames = ['(tabs)', 'post/[id]', 'item/[id]'];
-const options = { routeNames, routeParamList: {}, routeGetIdList: {} };
+const options = { routeNames, routeGetIdList: {} };
 
 // A collector on a stack screen: the tabs underneath, then a post and an item.
+// SDK 58 router state: routeKeySeq is required; preloadedRoutes is gone.
 function rootState() {
   return {
     type: 'stack',
@@ -26,7 +27,7 @@ function rootState() {
     index: 2,
     stale: false,
     routeNames,
-    preloadedRoutes: [],
+    routeKeySeq: 3,
     routes: [
       { key: 'tabs-original', name: '(tabs)', params: { screen: 'index' } },
       { key: 'post-1', name: 'post/[id]', params: { id: '1' } },
@@ -34,8 +35,10 @@ function rootState() {
     ] as Route[],
   };
 }
+// SDK 58: getStateForAction returns { state, affectedRouteKey } instead of
+// the bare state.
 const act = (state: ReturnType<typeof rootState>, type: string, screen: string) =>
-  StackRouter({}).getStateForAction(state, { type, target: 'root', payload: { name: '(tabs)', params: { screen } } }, options);
+  StackRouter({}).getStateForAction(state, { type, target: 'root', payload: { name: '(tabs)', params: { screen } } }, options).state;
 const tabsCount = (s: { routes: Route[] }) => s.routes.filter((r) => r.name === '(tabs)').length;
 
 test('the global bar returns to the existing tabs with dismissTo', () => {
@@ -60,7 +63,7 @@ test('dismissTo (POP_TO) reuses the ONE mounted tabs navigator and selects the t
 
 test('a repeated (rapid) tap stays on the same single tabs navigator', () => {
   const once = act(rootState(), 'POP_TO', 'profile');
-  const twice = StackRouter({}).getStateForAction(once, { type: 'POP_TO', target: 'root', payload: { name: '(tabs)', params: { screen: 'profile' } } }, options);
+  const twice = act(once, 'POP_TO', 'profile');
   assert.equal(tabsCount(twice), 1);
   assert.equal(twice.routes[0].key, 'tabs-original');
 });
