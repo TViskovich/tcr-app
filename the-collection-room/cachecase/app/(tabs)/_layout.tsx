@@ -1,6 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { Tabs, usePathname, useRouter } from 'expo-router';
+import type { BottomTabBarProps } from 'expo-router/tabs';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -13,6 +14,7 @@ import { useAuth } from '@/lib/auth';
 import { BadgeRefreshContext } from '@/lib/badge-context';
 import { useMessageBadgeCount, useMessageBadgeRefresh } from '@/lib/message-badge-context';
 import { requestScrollToTop, requestTabReselect } from '@/lib/scroll-to-top';
+import { handleTabPress, type TabPressRoute } from '@/lib/tab-bar-press';
 import { TAB_BAR_HEIGHT, useTabVisibility } from '@/lib/tab-visibility-context';
 
 // Routes that have href:null — don't render a visible tab button for these.
@@ -200,7 +202,12 @@ function TabBarItem({
   );
 }
 
-function AnimatedTabBar({ state, descriptors, navigation }: any) {
+// Expo Router 58 passes a custom tabBar { state, descriptors, emitter,
+// navigateToTab, insets }, with no `navigation` prop. Typed with the public
+// BottomTabBarProps so a prop that doesn't exist is a type error rather than
+// an undefined at tap time (the SDK 58 "Cannot read property 'emit' of
+// undefined" crash).
+function AnimatedTabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const hideTabBar = pathname.startsWith('/user/');
@@ -228,39 +235,23 @@ function AnimatedTabBar({ state, descriptors, navigation }: any) {
   // Shared by both a normal tap (via each TabBarItem's onPress below) and
   // the drag/scrub gesture — same tabPress-event/featured/isFocused logic
   // either way, so dragging onto a tab behaves identically to tapping it.
-  const selectRoute = (route: any, featured: boolean, isFocused: boolean, fromDrag = false) => {
-    if (process.env.EXPO_OS === 'ios') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    }
-    const event = navigation.emit({
-      type: 'tabPress',
-      target: route.key,
-      canPreventDefault: true,
-    });
-    if (event.defaultPrevented) return;
-    if (featured) {
-      // Already on the owner profile itself (not a screen pushed on top of
-      // it): behave like tapping the status bar — scroll to top, no
-      // navigation, no refetch. Falls through to the normal navigation if
-      // no screen handled it.
-      if (isFocused && pathname === '/profile' && requestScrollToTop('profile')) return;
-      // Always land on the owner's own profile — same reset-to-root
-      // mechanism the Collection tab used before this button's
-      // destination changed.
-      router.replace('/(tabs)/profile');
-      return;
-    }
-    if (!isFocused) {
-      navigation.navigate(route.name, route.params);
-      return;
-    }
-    // Home icon tapped while already on Home's own screen: let Home scroll
-    // its visible feed to the top (see app/(tabs)/index.tsx). Only this
-    // explicit reselect reaches it — returning to Home from anywhere else
-    // is the !isFocused path above, which leaves its scroll position
-    // alone. Taps only: a drag/scrub that merely starts over Home is on its
-    // way to another tab, not a reselect.
-    if (!fromDrag && route.name === 'index' && pathname === '/') requestTabReselect('home');
+  // The decisions (tabPress event, featured tab, reselect, navigation) live
+  // in lib/tab-bar-press.ts, where they are unit-tested.
+  const selectRoute = (route: TabPressRoute, featured: boolean, isFocused: boolean, fromDrag = false) => {
+    handleTabPress(
+      {
+        emitter,
+        navigateToTab,
+        // Always land on the owner's own profile: the same reset-to-root the
+        // Collection tab used before this button's destination changed.
+        replaceWithProfile: () => router.replace('/(tabs)/profile'),
+        requestScrollToTop,
+        requestTabReselect,
+        haptic:
+          process.env.EXPO_OS === 'ios' ? () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light) : undefined,
+      },
+      { route, featured, isFocused, pathname, fromDrag },
+    );
   };
 
   // Looked up by name rather than closed over route/index, since this is
