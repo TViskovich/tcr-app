@@ -1,5 +1,5 @@
 import { DarkTheme, ThemeProvider, type Theme } from 'expo-router/react-navigation';
-import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
+import { enableLegacyHeaderAppearance, Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -25,6 +25,17 @@ import { TabVisibilityProvider } from '@/lib/tab-visibility-context';
 export const unstable_settings = {
   anchor: '(tabs)',
 };
+
+// SDK 58 (Expo Router 58): on iOS 26+ a native header with no background of
+// its own became a transparent Liquid Glass bar, with screen content running
+// underneath it and the title colour left to the system. CacheCase's native
+// headers rely on CACHECASE_NAV_THEME below (opaque PV2 panel, PV2 text) with
+// content laid out below the header, as in SDK 57; without this, Settings,
+// New Post, Saved, the admin screens and others drew their content under the
+// status bar and back button. Must run before the root layout renders.
+// Expo Router marks this deprecated for a future release; adopting the native
+// header appearance screen by screen is the follow-up.
+enableLegacyHeaderAppearance();
 
 // CacheCase is always-dark — every PV2 token is a fixed dark value, with no
 // light-mode counterpart anywhere in the app's own screen styling. Before
