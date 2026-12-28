@@ -272,9 +272,9 @@ export function CollectionsStep({ next, devScrollY }: StepNav) {
       hero={
         <View style={[styles.mx24, styles.pb24]}>
           <View style={styles.divider} />
-          {/* mt-4 grid grid-cols-[1fr_1.5fr_1fr_1fr] gap-1.5 */}
+          {/* mt-4 grid grid-cols-[1.5fr_1fr_1fr_1fr] gap-1.5 — the Profile tab order */}
           <View style={styles.tabs} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            {['Posts', 'Collections', 'Items', 'Tagged'].map((label) =>
+            {['Collections', 'Items', 'Posts', 'Tagged'].map((label) =>
               label === 'Collections' ? (
                 <HoloRing key={label} fill="#24242e" radius={999} style={{ flex: 1.5 }} innerStyle={styles.tabInner}>
                   <Text style={[styles.tabLabel, { color: OB.white }]}>{label}</Text>

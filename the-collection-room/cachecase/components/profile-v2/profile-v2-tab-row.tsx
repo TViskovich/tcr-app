@@ -27,10 +27,12 @@ export type ProfileV2Section = 'posts' | 'collections' | 'items' | 'tagged' | 'c
 // slightly to fit — never clips it or widens one pill over the others.
 const LABEL_MIN_FONT_SCALE = 0.8;
 
+// Display (and screen-reader) order. Collections is first and is the
+// default tab (profile-v2-screen.tsx `section`).
 const TABS: { section: ProfileV2Section; label: string }[] = [
-  { section: 'posts', label: 'Posts' },
   { section: 'collections', label: 'Collections' },
   { section: 'items', label: 'Items' },
+  { section: 'posts', label: 'Posts' },
   { section: 'tagged', label: 'Tagged' },
 ];
 

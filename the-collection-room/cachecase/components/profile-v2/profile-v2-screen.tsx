@@ -652,9 +652,11 @@ export function ProfileV2Screen({ userId }: Props) {
 
   // Warms the Collection tab's signed image/cover URLs as soon as the
   // underlying preview data is available — regardless of which tab is
-  // currently selected. 'posts' is the default tab (see `section` below),
-  // so HorizontalCardPreview (which calls these same two hooks with the
-  // same ids) doesn't otherwise mount — and doesn't request anything —
+  // currently selected. Collections is now the default tab (see `section`
+  // below), so this mostly overlaps HorizontalCardPreview's own request
+  // (the hooks dedupe in-flight ids); it still matters whenever another tab
+  // is showing, when HorizontalCardPreview (which calls these same two
+  // hooks with the same ids) doesn't mount — and doesn't request anything —
   // until the user actually switches to Collection. Measured: the
   // signed-URL Edge Function round-trip alone was ~2.3s on a cold
   // invocation, so waiting for the tab switch to even START that request
@@ -774,7 +776,7 @@ export function ProfileV2Screen({ userId }: Props) {
 
   // Profile V3 shell: the new ProfileV2TabRow's four pills are posts/
   // collections/items/tagged — 'cachecase' (the old default) has no pill in
-  // that row anymore, so 'posts' is now the default/first-selected tab.
+  // that row anymore; 'collections' is the default/first-selected tab.
   // Persists the own-profile cache once every underlying piece has settled
   // (no full network load or background refresh currently in flight) AND
   // that settle came from a REAL fetch, not just this mount's own fresh-
@@ -882,7 +884,8 @@ export function ProfileV2Screen({ userId }: Props) {
     profilePosts,
   ]);
 
-  const [section, setSection] = useState<ProfileV2Section>('posts');
+  // Collections is the default tab (first in ProfileV2TabRow's order).
+  const [section, setSection] = useState<ProfileV2Section>('collections');
   // Tab bodies that stay mounted (hidden) once visited, so switching back is
   // instant: no remount means no re-resolving signed URLs (which, past their
   // 5-minute lifetime, used to drop every tile back to a blank placeholder
@@ -896,17 +899,17 @@ export function ProfileV2Screen({ userId }: Props) {
   const [visitedSections, setVisitedSections] = useState<{
     userId: string;
     sections: ReadonlySet<ProfileV2Section>;
-  }>(() => ({ userId, sections: new Set<ProfileV2Section>(['posts']) }));
+  }>(() => ({ userId, sections: new Set<ProfileV2Section>(['collections']) }));
 
   // Tagged is your own bookmarks — it doesn't exist on anyone else's
   // profile (the tab row hides its pill, and its body never renders there).
   // If this screen instance ends up showing someone else's profile while
-  // Tagged was selected (or the session changes), fall back to Posts so no
+  // Tagged was selected (or the session changes), fall back to Collections (the default) so no
   // tab is left selected without a pill. Adjusted during render (React's
   // "adjusting state when a prop changes" pattern), not in an effect, so a
   // frame with no selected tab is never committed.
   const showTaggedTab = isOwnProfile && !!currentUserId;
-  if (section === 'tagged' && !showTaggedTab) setSection('posts');
+  if (section === 'tagged' && !showTaggedTab) setSection('collections');
 
   function handleSectionChange(next: ProfileV2Section) {
     if (next !== section) {
