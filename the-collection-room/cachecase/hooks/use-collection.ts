@@ -233,6 +233,20 @@ function buildPreviewEntries(
 // instead of an empty/loading grid; load() below still runs and still
 // overwrites this state once the real query resolves. Read once, at mount
 // only.
+// `order` picks how the list is arranged. 'name' (the default) is A–Z, as
+// every caller showed before Profile ordering existed. 'saved' is the
+// owner's saved order (folders.sort_order, set by Profile Edit Mode's
+// reorder_folders), as the query returns it. Profile V2 passes 'saved' so a
+// rearranged Collection tab keeps its order after a refresh. Applied to
+// `seed` too, so a seed taken from another view's cache can't flash in the
+// wrong order.
+export type FolderListOrder = 'name' | 'saved';
+
+function arrangeFolders(list: Folder[], order: FolderListOrder): Folder[] {
+  if (order === 'saved') return list;
+  return [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+}
+
 export function useFolders(
   userId: string | undefined,
   options?: {
@@ -244,12 +258,14 @@ export function useFolders(
       previewEntries: Record<string, CollectionGridEntry[]>;
     } | null;
     skipInitialLoad?: boolean;
+    order?: FolderListOrder;
   },
 ) {
   const publicOnly = options?.publicOnly ?? false;
+  const order = options?.order ?? 'name';
   const seed = options?.seed;
   const skipInitialLoadRef = useRef(options?.skipInitialLoad ?? false);
-  const [folders, setFolders] = useState<Folder[]>(() => seed?.folders ?? []);
+  const [folders, setFolders] = useState<Folder[]>(() => (seed ? arrangeFolders(seed.folders, order) : []));
   const [itemCounts, setItemCounts] = useState<Record<string, number>>(() => seed?.itemCounts ?? {});
   const [previewItems, setPreviewItems] = useState<Record<string, CollectionItem[]>>(() => seed?.previewItems ?? {});
   // Mixed item/child-folder rows for rendering (see buildPreviewEntries) —
@@ -320,10 +336,7 @@ export function useFolders(
 
       const resolved = await resolveCovers((data ?? []) as Folder[]);
       if (!isCurrent()) return;
-      const sorted = resolved.sort((a, b) =>
-        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
-      );
-      setFolders(sorted);
+      setFolders(arrangeFolders(resolved, order));
       setError(null);
 
       // Item counts + preview thumbnails are best-effort enrichment on top
@@ -409,7 +422,7 @@ export function useFolders(
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [userId, publicOnly]);
+  }, [userId, publicOnly, order]);
 
   // skipInitialLoad, when true, suppresses exactly this ONE automatic call
   // (captured once, at mount — a later change to the prop is ignored, same

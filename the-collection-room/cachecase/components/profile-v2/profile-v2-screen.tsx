@@ -111,6 +111,7 @@ import { supabase } from '@/lib/supabase';
 import { recordRecentProfile } from '@/lib/recent-profiles';
 import { BLOCK_COPY, blockCollector, getBlockStatus, subscribeBlockChanges, unblockCollector } from '@/lib/user-blocks';
 import { peekVisitedProfile, rememberVisitedProfile } from '@/lib/visited-profile-cache';
+import { type SavedFolderOrder, withSavedFolderOrder } from '@/lib/folder-order';
 import { saveFolderOrder, saveProfileItemMove } from '@/lib/profile-ordering';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 import type { CollectionItem, Folder, GrailChooserTarget, GrailSlot, Profile } from '@/types';
@@ -608,13 +609,16 @@ export function ProfileV2Screen({ userId }: Props) {
   // Someone else's private folders never load client-side at all — not
   // just hidden in the UI, per hooks/use-collection.ts's publicOnly.
   const {
-    folders,
+    folders: loadedFolders,
     previewEntries,
     itemCounts,
     loading: foldersLoading,
     refresh: refreshFolders,
   } = useFolders(userId, {
     publicOnly: !isOwnProfile,
+    // The owner's saved Collection-tab order (Edit Mode's Reorder
+    // Collections), the same for the owner and for visitors.
+    order: 'saved',
     seed:
       ownProfileSeed &&
       {
@@ -625,6 +629,13 @@ export function ProfileV2Screen({ userId }: Props) {
       },
     skipInitialLoad: ownProfileSeedFresh,
   });
+  // Reorder Collections' last confirmed order (see lib/folder-order.ts):
+  // shown as soon as a drop saves, and kept through Done until the next
+  // folder load (which then has the same order) replaces the list it was
+  // based on. Everything below reads `folders`, so Edit Mode, the normal
+  // view and the own-profile cache all agree.
+  const [savedFolderOrder, setSavedFolderOrder] = useState<SavedFolderOrder<Folder> | null>(null);
+  const folders = useMemo(() => withSavedFolderOrder(loadedFolders, savedFolderOrder), [loadedFolders, savedFolderOrder]);
   // Profile V3's Items tab — flat, all-folders view of this profile's own
   // items (see ProfileV2ItemsGrid below). Same publicOnly convention as
   // useFolders just above, so a visitor never loads a private item
@@ -1055,11 +1066,16 @@ export function ProfileV2Screen({ userId }: Props) {
   }
   const saveCollectionsOrder = useCallback(
     async (ids: string[]) => {
+      // The list this order applies to; a load that lands meanwhile wins.
+      const from = loadedFolders;
       const result = await saveFolderOrder(null, ids);
-      if (result.ok) invalidateOwnProfileCache(userId);
+      if (result.ok) {
+        setSavedFolderOrder({ ids, from });
+        invalidateOwnProfileCache(userId);
+      }
       return result;
     },
-    [userId],
+    [userId, loadedFolders],
   );
   const saveItemsOrder = useCallback(
     async (next: string[], previous: string[]) => {
@@ -2718,9 +2734,18 @@ export function ProfileV2Screen({ userId }: Props) {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView
           ref={scrollRef}
+          // Stays mounted while reordering, but inert then (no refresh, see
+          // pullToRefreshEnabled). On iOS the RefreshControl is the
+          // ScrollView's first child, so adding or removing it remounts the
+          // whole page; that's what made entering and leaving Reorder jerk.
+          // Edit Mode still drops it, as before.
           refreshControl={
-            pullToRefreshEnabled({ editMode, reordering: !!reorder }) ? (
-              <RefreshControl refreshing={pullRefreshing} onRefresh={onPullRefresh} tintColor={PV2.actionPrimary} />
+            !editMode ? (
+              <RefreshControl
+                refreshing={pullToRefreshEnabled({ editMode, reordering: !!reorder }) && pullRefreshing}
+                onRefresh={pullToRefreshEnabled({ editMode, reordering: !!reorder }) ? onPullRefresh : undefined}
+                tintColor={PV2.actionPrimary}
+              />
             ) : undefined
           }
           contentContainerStyle={[styles.scroll, { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + CONTENT_END_CLEARANCE }]}
