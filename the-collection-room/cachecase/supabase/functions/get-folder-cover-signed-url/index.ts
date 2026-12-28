@@ -175,11 +175,19 @@ type ResolvedFolder = {
   cover_item: { id: string; is_public: boolean; primary: { storage_path: string | null }[] | null } | null;
 };
 
+// folder_id here is the collection being resolved (the placement), which
+// for a linked item is not its home.
 type FirstCardRow = {
   id: string;
   folder_id: string;
   is_public: boolean;
+  created_at: string;
   primary: { storage_path: string | null }[] | null;
+};
+
+type FirstCardPlacementRow = {
+  folder_id: string;
+  item: Omit<FirstCardRow, 'folder_id'> | null;
 };
 
 // Per-folder authorization and the moderation facts cover resolution needs,
@@ -389,17 +397,27 @@ Deno.serve(async (req: Request) => {
   // scan taking the first (owner) or first-public (non-owner) match per
   // folder. Restricted items (non-owner callers only) are skipped the same
   // way a private one is, so the next eligible item becomes the cover.
+  //
+  // Multiple collections per item: "the folder's items" are its placements
+  // (collection_item_memberships), so an item linked in from another
+  // collection counts too. For a non-owner, folder_cover_eligibility lists a
+  // linked item whose home they can't see as restricted, so it is skipped
+  // exactly like a moderated one.
   if (firstCardIds.length) {
-    const { data: items } = await client
-      .from('collection_items')
-      .select('id, folder_id, is_public, primary:collection_item_images(storage_path)')
-      .eq('collection_status', 'active')
+    const { data: placements } = await client
+      .from('collection_item_memberships')
+      .select('folder_id, item:collection_items!inner(id, is_public, created_at, primary:collection_item_images(storage_path))')
       .in('folder_id', firstCardIds)
-      .eq('primary.is_primary', true)
-      .order('created_at', { ascending: false });
+      .eq('item.collection_status', 'active')
+      .eq('item.primary.is_primary', true);
+
+    const items: FirstCardRow[] = ((placements ?? []) as unknown as FirstCardPlacementRow[])
+      .filter((p): p is FirstCardPlacementRow & { item: Omit<FirstCardRow, 'folder_id'> } => !!p.item)
+      .map((p) => ({ ...p.item, folder_id: p.folder_id }))
+      .sort((x, y) => (x.created_at < y.created_at ? 1 : x.created_at > y.created_at ? -1 : 0)); // newest first
 
     const resolvedFirstCard = new Set<string>();
-    for (const item of (items ?? []) as FirstCardRow[]) {
+    for (const item of items) {
       if (resolvedFirstCard.has(item.folder_id)) continue; // already resolved this folder
       const folder = folderMap.get(item.folder_id)!;
       if (!item.is_public && !isOwnerCaller(folder, userId)) continue; // most-restrictive-wins

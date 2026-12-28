@@ -226,7 +226,9 @@ function copyIdsOf(results: { ok: boolean; copyId?: string }[]): string[] {
 // Privacy at posting time (stricter than card_share, which only checks
 // ownership): the folder must be effectively public (folder and every
 // ancestor is_public, evaluated as an anonymous viewer), and only the
-// folder owner's active, is_public items with a primary photo are eligible.
+// folder owner's active, is_public items with a primary photo are eligible
+// — and, for an item linked in from another collection, only when that
+// item's home collection is effectively public too.
 //
 // The caller may be the folder's owner OR anyone else (a repost of another
 // collector's public folder — same model as an 'item' post of someone else's
@@ -276,15 +278,45 @@ async function handleFolderShare(req: Request, body: { folder_id?: unknown }, ca
     return jsonResponse({ status: 'failed', reason: 'folder_not_public' }, 200);
   }
 
-  const { data: candidateItems } = await client
-    .from('collection_items')
-    .select('id, title, brand, created_at')
+  // Multiple collections per item: the folder's items are its placements
+  // (collection_item_memberships), in this folder's own order, so an item
+  // linked in from another collection is included. Visibility stays anchored
+  // to the item's HOME collection: a linked item is eligible only when its
+  // home is also effectively public to an anonymous viewer (an item from a
+  // private collection never reaches a public post just by being linked
+  // into a public one). A lookup failure fails closed for linked items.
+  const { data: placements } = await client
+    .from('collection_item_memberships')
+    .select('sort_order, item:collection_items!inner(id, title, brand, created_at, folder_id)')
     .eq('folder_id', folderId)
-    .eq('user_id', ownerId)
-    .eq('collection_status', 'active')
-    .eq('is_public', true)
-    .order('sort_order', { ascending: true })
-    .order('created_at', { ascending: false });
+    .eq('item.user_id', ownerId)
+    .eq('item.collection_status', 'active')
+    .eq('item.is_public', true);
+
+  type CandidateItem = { id: string; title: string | null; brand: string | null; created_at: string; folder_id: string };
+  const placed = ((placements ?? []) as unknown as { sort_order: number | null; item: CandidateItem | null }[])
+    .filter((p): p is { sort_order: number | null; item: CandidateItem } => !!p.item)
+    .sort(
+      (a, b) =>
+        (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER) ||
+        new Date(b.item.created_at).getTime() - new Date(a.item.created_at).getTime(),
+    )
+    .map((p) => p.item);
+
+  const linkedHomeIds = [...new Set(placed.map((i) => i.folder_id).filter((id) => id !== folderId))];
+  const publicHomes = new Set<string>([folderId]);
+  if (linkedHomeIds.length) {
+    const { data: homeVisibility, error: homeVisibilityError } = await client.rpc('folder_effective_visibility_batch', {
+      folder_ids: linkedHomeIds,
+      caller: null,
+    });
+    if (!homeVisibilityError) {
+      for (const v of (homeVisibility ?? []) as { folder_id: string; visible: boolean }[]) {
+        if (v.visible) publicHomes.add(v.folder_id);
+      }
+    }
+  }
+  const candidateItems = placed.filter((i) => publicHomes.has(i.folder_id));
 
   // Moderation and blocks (Phase 2B M2.3a): restricted items — moderated, in a
   // moderated folder tree, with a moderated image — and every item of an owner
