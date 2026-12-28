@@ -22,6 +22,7 @@ import {
   shouldInvalidate,
   TRANSIENT_FAILURE_TTL_MS,
 } from '@/lib/signed-image-cache-policy';
+import { reachableLocalSignedUrl } from '@/lib/local-signed-url';
 import { supabase, supabaseAnonKey, supabaseUrl } from '@/lib/supabase';
 
 // Client-side companion to the get-folder-cover-signed-url Edge Function
@@ -476,7 +477,8 @@ async function signCoverIds(
           for (const r of outcome.results) {
             const isFallback = tier !== 'original' && r.status === 'ok' && r.tier !== tier;
             // P2.3: "unavailable" lives NEGATIVE_TTL_MS, memory only.
-            const url = r.status === 'ok' ? r.signed_url : null;
+            // Dev-only: a local stack signs with http://kong:8000 (lib/local-signed-url.ts).
+            const url = r.status === 'ok' ? reachableLocalSignedUrl(r.signed_url, supabaseUrl, __DEV__) : null;
             // F3: repeated negatives back off (20 → 40 → 80 → 160 → 300 s).
             const negatives = url ? undefined : nextNegativeCount(cache.get(`${identity}:${cacheIdOf(r.id)}`));
             const entry: CacheEntry = {
