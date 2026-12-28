@@ -5,6 +5,8 @@ import {
   Alert,
   FlatList,
   Keyboard,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -30,6 +32,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { CollectionAddMenu } from '@/components/collection/collection-add-menu';
 import { PREVIEW_CARD_ASPECT_RATIO } from '@/components/collection/collection-preview-card';
 import { CollectionSearchBar } from '@/components/collection/collection-search-bar';
+import { CollectionReorderGrid, type ReorderGridAutoScroll } from '@/components/collection/collection-reorder-grid';
 import { CreateFolderModal } from '@/components/collection/create-folder-modal';
 import { FolderCommentsSheet } from '@/components/collection/folder-comments-sheet';
 import { ShareSheet } from '@/components/share/share-sheet';
@@ -73,6 +76,7 @@ import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar'
 import { useTaggingAvailable } from '@/hooks/use-tagging-available';
 import { useAuth } from '@/lib/auth';
 import { folderMetadataLine } from '@/lib/folder-metadata';
+import { applySavedOrder, type GridGeometry, reconcileOrder, sameOrder } from '@/lib/grid-reorder';
 import { COMPACT_IMAGE_TIER, DETAIL_IMAGE_TIER } from '@/lib/image-tiers';
 import { folderCoverCacheKey, itemImageCacheKey } from '@/lib/private-image-cache-key';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
@@ -150,6 +154,11 @@ const GRID_CARD_RADIUS = 0;
 // slightly over-reserving scroll padding has no visible downside here.
 const BULK_BAR_RESERVED_HEIGHT = 96;
 
+// The global floating tab bar's gap above the bottom inset (components/
+// navigation/global-floating-tab-bar.tsx's BAR_BOTTOM_GAP) — the bottom edge
+// of the visible area Reorder mode's edge auto-scroll measures against.
+const FLOATING_NAV_BOTTOM_GAP = 4;
+
 // Default (non-card-mode) grid only — the FlatList's own `data` there is no
 // longer CollectionGridEntry[] directly (which relied on FlatList's built-in
 // numColumns row-grouping). To get a native sticky header (stickyHeaderIndices)
@@ -162,12 +171,12 @@ const BULK_BAR_RESERVED_HEIGHT = 96;
 // numColumns-based FlatList — this type/the grid-row chunking below is not
 // used there.
 //
-// Reorder mode (and the Move list, 'moveHint'/'moveItem') swaps the grid
-// rows for one compact list row per item
-// ('reorderItem', after a one-line 'reorderHint') in this SAME FlatList —
-// same data source, same tap-to-rank state, just a denser, scannable view.
-// position is the item's place in the order Done would save (see
-// reorderPositions); child folders aren't reorderable and aren't listed.
+// Reorder mode swaps the grid rows for ONE 'reorderGrid' row (after a
+// one-line 'reorderHint') in this SAME FlatList: the folder's items as the
+// same 3-column grid, arranged by drag and drop (components/collection/
+// collection-reorder-grid.tsx). Child folders aren't reorderable and aren't
+// shown there. The Move list ('moveHint'/'moveItem') swaps the rows for one
+// compact list row per item.
 type FolderGridRow =
   | { kind: 'sticky' }
   // The folder's optional Description + "Year · Type · Genre" line, right
@@ -178,11 +187,11 @@ type FolderGridRow =
   | { kind: 'row'; entries: CollectionGridEntry[]; isLast: boolean }
   | { kind: 'empty' }
   | { kind: 'reorderHint' }
-  | { kind: 'reorderItem'; item: CollectionItem; position: number }
+  | { kind: 'reorderGrid' }
   | { kind: 'moveHint' }
   | { kind: 'moveItem'; item: CollectionItem };
 
-// Reorder list row — thumbnail height (card-ratio width), and the row's
+// Move list row — thumbnail height (card-ratio width), and the row's
 // vertical padding around it: 56 + 2 * 8 = 72pt rows, several times denser
 // than the 3-column card grid.
 const REORDER_THUMB_HEIGHT = 56;
@@ -219,7 +228,7 @@ export default function CollectionFolderScreen() {
 
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { onScroll: navbarOnScroll, scrollEventThrottle } = useScrollResponsiveNavbar();
 
   const { session } = useAuth();
@@ -567,7 +576,8 @@ export default function CollectionFolderScreen() {
     setSelectMode(false);
     setSelectedIds(new Set());
     setReorderMode(false);
-    setRankedIds([]);
+    setReorderDraft([]);
+    setReorderSaveFailed(false);
   }, [folderId]);
 
   // Drops any selected id that's no longer present in this folder's own
@@ -647,95 +657,106 @@ export default function CollectionFolderScreen() {
     if (currentUserId) invalidateOwnProfileCache(currentUserId);
   }
 
-  // Manual item reordering — tap-to-rank, a third mode alongside normal
-  // browsing and Select mode (mutually exclusive with both; entering it
-  // always exits Select mode first, per "do not mix multi-select Move and
-  // freeform dragging"). rankedIds is the ONLY reorder state: an ordered
-  // array of item ids, front-to-back — an item's rank is simply
-  // rankedIds.indexOf(id) + 1, never a separately tracked number, so
-  // removing an id from the middle "compacts" every later rank down by one
-  // for free, on the very next render. `items` (hooks/use-collection.ts's
-  // useItems) is never touched until Done actually persists, so Cancel
-  // needs no explicit "restore" step: discarding rankedIds and switching
-  // back to the normal grid (which still reads from the untouched `items`)
-  // already shows the original order.
+  // Manual item reordering — drag and drop, a third mode alongside normal
+  // browsing and Select mode (mutually exclusive with both: entering it
+  // always exits Select mode, and closes Search so every item is on the
+  // grid). Owner-only; entered from the Edit Collection sheet's "Reorder
+  // Items" row or Select mode's Reorder button. reorderDraft is the order
+  // being arranged, a local draft: `items` (useItems) is never touched until
+  // Done saves, so Cancel just discards the draft. Done saves the whole
+  // draft ONCE through reorder_collection_items — the existing RPC (the
+  // folder's full active-item list in order; ownership and exact membership
+  // checked server-side, dense 0-based sort_order written in one UPDATE) —
+  // never per drop.
   const [reorderMode, setReorderMode] = useState(false);
-  const [rankedIds, setRankedIds] = useState<string[]>([]);
+  const [reorderDraft, setReorderDraft] = useState<string[]>([]);
   const [savingReorder, setSavingReorder] = useState(false);
   const savingReorderRef = useRef(false);
+  // The last Done failed and the draft was put back to the saved order —
+  // said in the hint row until the next drop or exit.
+  const [reorderSaveFailed, setReorderSaveFailed] = useState(false);
+  // True while a card is lifted — the list stops scrolling under it (the
+  // grid's own edge auto-scroll drives it instead).
+  const [reorderDragActive, setReorderDragActive] = useState(false);
+  // The order just saved, applied to the exact `items` array it was saved
+  // from (same pattern as movedAway below), so the grid shows it at once
+  // instead of waiting on the refetch. The refetch's new array (already in
+  // that order) replaces it as the truth; if the refetch fails, the saved
+  // order still shows, since the save itself succeeded.
+  const [savedReorder, setSavedReorder] = useState<{ order: string[]; from: CollectionItem[] } | null>(null);
+  // Set when a save fails: the refetch it triggers then resets the draft to
+  // the freshly loaded saved order (see the reconcile effect below), so a
+  // save refused over a stale item list (an item added or moved elsewhere
+  // meanwhile) can succeed on the next try.
+  const resetDraftOnRefreshRef = useRef(false);
 
   function handleEnterReorderMode() {
+    if (!isOwner || isCardMode || savingReorderRef.current) return;
     cancelSelectMode();
-    setRankedIds([]);
+    if (searchVisible) {
+      setSearch('');
+      Keyboard.dismiss();
+      setSearchVisible(false);
+    }
+    setReorderDraft(cardItems.map((item) => item.id));
+    setReorderSaveFailed(false);
     setReorderMode(true);
   }
 
-  function handleReorderCancel() {
+  function exitReorderMode() {
     setReorderMode(false);
-    setRankedIds([]);
+    setReorderDraft([]);
+    setReorderSaveFailed(false);
+    setReorderDragActive(false);
   }
 
-  // Tapping an unranked item appends it (next rank = current length + 1);
-  // tapping an already-ranked item removes it. Both are the same one-line
-  // operation because rank is positional, not stored — see rankedIds' own
-  // comment above. Deterministic under repeated tap/remove/re-add: an
-  // item's rank always reflects exactly "how many currently-ranked items
-  // were tapped before it, in tap order," regardless of how many times it
-  // was previously added and removed.
-  function toggleItemRank(itemId: string) {
-    setRankedIds((prev) => (prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]));
+  function handleReorderCancel() {
+    if (savingReorderRef.current) return;
+    exitReorderMode();
   }
 
-  // Drops any ranked id no longer present in this folder's own freshly-
-  // refetched item list — same "external change during an active
-  // in-progress mode" safety net as Select mode's own analogous effect
-  // above, and for the same reason: reorder_collection_items would
-  // otherwise atomically reject the whole Done call over one stale id.
-  useEffect(() => {
-    if (!reorderMode || rankedIds.length === 0) return;
-    const liveIds = new Set(items.map((i) => i.id));
-    setRankedIds((prev) => {
-      const next = prev.filter((id) => liveIds.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items]);
+  function handleReorderDrop(next: string[]) {
+    setReorderSaveFailed(false);
+    setReorderDraft(next);
+  }
 
   async function handleReorderDone() {
     if (savingReorderRef.current || !folderId) return;
+    // cardItems is the folder's current items in their saved order (no
+    // `player` filter in this mode, and Search is closed).
+    const saved = cardItems.map((item) => item.id);
+    const draft = reconcileOrder(reorderDraft, saved);
+    if (sameOrder(draft, saved)) {
+      exitReorderMode();
+      return;
+    }
     savingReorderRef.current = true;
     setSavingReorder(true);
+    setReorderSaveFailed(false);
     try {
-      // Ranked items define the front of the final order, in the order
-      // they were tapped; every unranked item follows, in whatever order
-      // it already had (items is already sorted by the current persisted
-      // sort_order — see useItems) — so ranking only 2 of 10 items moves
-      // exactly those two to the front and leaves the other 8's relative
-      // order untouched.
-      const rankedSet = new Set(rankedIds);
-      const unrankedIds = items.filter((item) => !rankedSet.has(item.id)).map((item) => item.id);
-      const finalOrder = [...rankedIds, ...unrankedIds];
-
       const { error } = await supabase.rpc('reorder_collection_items', {
         p_folder_id: folderId,
-        p_item_ids: finalOrder,
+        p_item_ids: draft,
       });
       if (error) throw new Error(error.message);
-
-      // Refetch BEFORE leaving reorder mode (rather than flipping
-      // reorderMode off first) so the normal grid never briefly shows the
-      // pre-reorder order while refreshItems() is still in flight.
-      await refreshItems();
-      setReorderMode(false);
-      setRankedIds([]);
+      setSavedReorder({ order: draft, from: items });
+      exitReorderMode();
+      refreshItems();
       // Mark the own-profile cache stale — this folder's preview order on
       // Profile's Collection tab is now wrong until a fresh load. See
       // lib/own-profile-cache.ts's own invalidateOwnProfileCache comment.
+      // (Folder covers need nothing: a 'first_card' cover is the newest
+      // item by created_at, never by sort_order.)
       if (currentUserId) invalidateOwnProfileCache(currentUserId);
     } catch (e) {
-      // Stays in reorder mode with the tapped ranking intact — the user
-      // can retry Done without re-tapping everything.
-      Alert.alert('Reorder failed', e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+      console.warn('[reorder] save failed:', e instanceof Error ? e.message : e);
+      // Put the grid back to the order that's actually saved, and stay in
+      // Reorder mode so the owner can arrange again and retry, or Cancel.
+      setReorderDraft(saved);
+      setReorderSaveFailed(true);
+      resetDraftOnRefreshRef.current = true;
+      refreshItems();
+      Alert.alert('Order not saved', 'Something went wrong, so your previous order has been restored. Please try again.');
     } finally {
       savingReorderRef.current = false;
       setSavingReorder(false);
@@ -820,13 +841,33 @@ export default function CollectionFolderScreen() {
   // comment) still filters down to just that player's cards, reusing this
   // exact same grid rather than a second parallel one.
   const cardItems = useMemo(() => {
+    const ordered = savedReorder && savedReorder.from === items ? applySavedOrder(items, savedReorder.order) : items;
     const present =
-      movedAway && movedAway.from === items ? items.filter((i) => !movedAway.ids.has(i.id)) : items;
+      movedAway && movedAway.from === items ? ordered.filter((i) => !movedAway.ids.has(i.id)) : ordered;
     if (!activePlayer) return present;
     return activePlayer === NO_PLAYER_KEY
       ? present.filter((i) => !i.player?.trim())
       : present.filter((i) => i.player?.trim() === activePlayer);
-  }, [items, activePlayer, movedAway]);
+  }, [items, activePlayer, movedAway, savedReorder]);
+
+  // Keeps Reorder mode's draft in step with the live item list (an item
+  // added, moved or deleted underneath it): departed ids drop out, new ones
+  // join at the end — reorder_collection_items rejects any list that isn't
+  // exactly the folder's current items.
+  useEffect(() => {
+    if (!reorderMode) {
+      resetDraftOnRefreshRef.current = false;
+      return;
+    }
+    const liveIds = cardItems.map((item) => item.id);
+    if (resetDraftOnRefreshRef.current) {
+      resetDraftOnRefreshRef.current = false;
+      setReorderDraft(liveIds);
+      return;
+    }
+    setReorderDraft((prev) => reconcileOrder(prev, liveIds));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardItems]);
 
   // Hero preview — a stable collection cover, not an auto-playing slideshow.
   // Ordered newest-first (useItems already orders collection_items by
@@ -1142,6 +1183,13 @@ export default function CollectionFolderScreen() {
     setShowCoverMenu(true);
   }
 
+  // Edit Collection's "Reorder Items" row — closes the sheet and enters
+  // Reorder mode, the same hand-off as Change Cover above.
+  function openReorderFromMenu() {
+    setEditVisible(false);
+    handleEnterReorderMode();
+  }
+
   // Single write path for every cover change below — always sets all four
   // cover columns together (never a partial update that could leave e.g.
   // cover_source out of sync with cover_storage_path/cover_item_id/
@@ -1444,21 +1492,67 @@ export default function CollectionFolderScreen() {
     return rows;
   }, [gridEntries]);
 
-  // Each item's 1-based place in the order handleReorderDone would save —
-  // the SAME rule it uses (ranked ids first, in tap order; every unranked
-  // item after, in its current order), so the list's numbers always preview
-  // exactly what Done persists. Rows themselves stay in the current saved
-  // order and never move while tapping, so the scroll position never jumps.
-  const reorderPositions = useMemo(() => {
-    const positions = new Map<string, number>();
-    if (!reorderMode) return positions;
-    rankedIds.forEach((id, index) => positions.set(id, index + 1));
-    let next = rankedIds.length + 1;
-    for (const item of items) {
-      if (!positions.has(item.id)) positions.set(item.id, next++);
-    }
-    return positions;
-  }, [reorderMode, rankedIds, items]);
+  // Reorder mode's grid — the draft order (kept in step with the live items,
+  // see reconcileOrder) as items, and the default grid's exact cell geometry
+  // (same column width, card aspect ratio and 1pt gaps), so entering the
+  // mode doesn't shift or resize a single tile.
+  const reorderDraftItems = useMemo(() => {
+    if (!reorderMode) return [];
+    const byId = new Map(cardItems.map((item) => [item.id, item]));
+    return reconcileOrder(
+      reorderDraft,
+      cardItems.map((item) => item.id),
+    ).flatMap((id) => {
+      const item = byId.get(id);
+      return item ? [item] : [];
+    });
+  }, [reorderMode, reorderDraft, cardItems]);
+  const reorderGeometry = useMemo<GridGeometry>(
+    () => ({
+      cellWidth: cardThumbWidth,
+      cellHeight: cardThumbWidth / PREVIEW_CARD_ASPECT_RATIO,
+      columnGap: GRID_GAP,
+      rowGap: GRID_GAP,
+      columns: CARD_NUM_COLUMNS,
+    }),
+    [cardThumbWidth],
+  );
+
+  // Reorder mode's edge auto-scroll: scrolls the default grid's FlatList
+  // within its real range, and reports the visible content area — below the
+  // pinned identity panel, above the floating tab bar — in window
+  // coordinates (this screen has no native header, so the list's own layout
+  // y is already its window y).
+  const gridScrollYRef = useRef(0);
+  const gridContentHeightRef = useRef(0);
+  const gridListFrameRef = useRef({ top: 0, height: 0 });
+  const stickyBarHeightRef = useRef(0);
+  function handleGridScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
+    gridScrollYRef.current = e.nativeEvent.contentOffset.y;
+    navbarOnScroll(e);
+  }
+  const reorderAutoScroll: ReorderGridAutoScroll = {
+    scrollBy: (dy) => {
+      const maxY = Math.max(0, gridContentHeightRef.current - gridListFrameRef.current.height);
+      const next = Math.min(maxY, Math.max(0, gridScrollYRef.current + dy));
+      const moved = next - gridScrollYRef.current;
+      if (moved !== 0) {
+        gridListRef.current?.scrollToOffset({ offset: next, animated: false });
+        gridScrollYRef.current = next;
+      }
+      return moved;
+    },
+    getEdges: () => {
+      const frame = gridListFrameRef.current;
+      return {
+        top: frame.top + stickyBarHeightRef.current,
+        bottom: Math.min(
+          frame.top + frame.height,
+          windowHeight - insets.bottom - FLOATING_NAV_BOTTOM_GAP - TAB_BAR_HEIGHT,
+        ),
+      };
+    },
+  };
 
   const stickyRowsData = useMemo<FolderGridRow[]>(() => {
     if (moveListMode && filteredCardItems.length > 0) {
@@ -1468,16 +1562,8 @@ export default function CollectionFolderScreen() {
         ...filteredCardItems.map((item) => ({ kind: 'moveItem' as const, item })),
       ];
     }
-    if (reorderMode && filteredCardItems.length > 0) {
-      return [
-        { kind: 'sticky' },
-        { kind: 'reorderHint' },
-        ...filteredCardItems.map((item) => ({
-          kind: 'reorderItem' as const,
-          item,
-          position: reorderPositions.get(item.id) ?? 0,
-        })),
-      ];
+    if (reorderMode && cardItems.length > 0) {
+      return [{ kind: 'sticky' }, { kind: 'reorderHint' }, { kind: 'reorderGrid' }];
     }
     const about: FolderGridRow[] = hasFolderAbout && !searchLayout ? [{ kind: 'about' }] : [];
     if (gridRows.length === 0) return [{ kind: 'sticky' }, ...about, { kind: 'empty' }];
@@ -1486,7 +1572,7 @@ export default function CollectionFolderScreen() {
       ...about,
       ...gridRows.map((entries, index) => ({ kind: 'row' as const, entries, isLast: index === gridRows.length - 1 })),
     ];
-  }, [gridRows, reorderMode, moveListMode, filteredCardItems, reorderPositions, hasFolderAbout, searchLayout]);
+  }, [gridRows, reorderMode, moveListMode, filteredCardItems, cardItems, hasFolderAbout, searchLayout]);
 
   // ── Loading / not-found / private states ────────────────────────
   // Only relevant now that non-owner traffic (public profiles, Saved,
@@ -1857,13 +1943,6 @@ export default function CollectionFolderScreen() {
       );
     }
     const isSelected = selectMode && selectedIds.has(entry.item.id);
-    // Tap-to-rank — rank is purely derived from position within rankedIds
-    // (1-based), never a separately-tracked number: removing an id from
-    // the middle of that array automatically "compacts" every later rank
-    // down by one on the very next render, with no explicit renumbering
-    // step anywhere. 0 means unranked.
-    const rank = reorderMode ? rankedIds.indexOf(entry.item.id) + 1 : 0;
-    const isRanked = rank > 0;
     return (
       <Pressable
         key={key}
@@ -1872,36 +1951,25 @@ export default function CollectionFolderScreen() {
           styles.thumb,
           { width: cardThumbWidth, aspectRatio: PREVIEW_CARD_ASPECT_RATIO },
           isSelected && styles.thumbSelected,
-          isRanked && styles.thumbRanked,
         ]}
         onPress={() => {
-          if (reorderMode) toggleItemRank(entry.item.id);
-          else if (selectMode) toggleItemSelected(entry.item.id);
+          if (selectMode) toggleItemSelected(entry.item.id);
           else openItem(entry.item);
         }}
         // Long-press only ever enters Select mode from the default (non-
         // card-mode) grid — isCardMode's per-player hero gallery has no
         // Select-mode header/bulk-action-bar of its own (see the header
         // JSX below), so entering it there would produce selection state
-        // with no visible way to act on or exit it. Reorder mode has no
-        // long-press of its own — tap-to-rank responds to a plain,
-        // immediate tap, no hold gesture required. The long-pressed item is
+        // with no visible way to act on or exit it. Reorder mode never
+        // renders these tiles (its drag grid replaces them), so this
+        // long-press can't compete with the drag's own. The long-pressed item is
         // NOT pre-selected — long-press just opens the Reorder/Move bar;
         // items are then picked for Move by tapping them.
         onLongPress={() => {
           if (!isCardMode && !selectMode && !reorderMode) enterSelectMode();
         }}
         accessibilityRole="button"
-        accessibilityState={
-          reorderMode ? { selected: isRanked } : selectMode ? { selected: isSelected } : undefined
-        }
-        accessibilityLabel={
-          reorderMode
-            ? isRanked
-              ? `${entry.item.title ?? entry.item.player ?? 'Card'}, rank ${rank}, tap to remove`
-              : `${entry.item.title ?? entry.item.player ?? 'Card'}, tap to rank`
-            : undefined
-        }>
+        accessibilityState={selectMode ? { selected: isSelected } : undefined}>
         {entry.item.primary_image_id && signedUrls.get(entry.item.primary_image_id) ? (
           <Image
             source={{
@@ -1924,15 +1992,6 @@ export default function CollectionFolderScreen() {
         {isSelected && (
           <View style={styles.selectionBadge} pointerEvents="none">
             <IconSymbol name="checkmark.circle.fill" size={22} color={PV2.actionPrimary} />
-          </View>
-        )}
-        {/* Rank badge — the prominent numbered circle tap-to-rank replaces
-            the old drag affordance with. Only rendered once actually
-            ranked, same "no dimming needed, the badge+border together are
-            the whole signal" convention as the selection checkmark above. */}
-        {isRanked && (
-          <View style={styles.rankBadge} pointerEvents="none">
-            <Text style={styles.rankBadgeText}>{rank}</Text>
           </View>
         )}
       </Pressable>
@@ -2004,30 +2063,28 @@ export default function CollectionFolderScreen() {
     );
   }
 
-  // Order Items row — tap-to-rank, same handler/state/wording as the grid
-  // tile it replaces in this mode.
-  function renderReorderRow(item: CollectionItem, position: number) {
-    const rank = rankedIds.indexOf(item.id) + 1;
-    const isRanked = rank > 0;
-    const title = item.title ?? item.player ?? 'Card';
-    return renderCompactItemRow(item, {
-      testID: `reorder-item-${item.id}`,
-      highlighted: isRanked,
-      onPress: () => toggleItemRank(item.id),
-      disabled: savingReorder,
-      accessibilityLabel: isRanked
-        ? `${title}, rank ${rank}, tap to remove`
-        : `${title}, position ${position}, tap to rank`,
-      // Ranked: the same accent rank badge as the grid. Unranked: the muted
-      // position it will land in if Done is tapped now.
-      trailing: isRanked ? (
-        <View style={styles.reorderRankBadge}>
-          <Text style={styles.rankBadgeText}>{rank}</Text>
-        </View>
-      ) : (
-        <Text style={styles.reorderPosition}>#{position}</Text>
-      ),
-    });
+  // Reorder mode's grid cell — the same thumbnail as the default grid's tile
+  // (same signed COMPACT-tier URL and expo-image cacheKey from signedUrls/
+  // gridServedTiers, so it's already in memory: no new signing request and
+  // no re-download, however often cards move). No fade-in, so a card never
+  // flickers as it's rearranged.
+  function renderReorderTile(item: CollectionItem) {
+    const imageId = item.primary_image_id;
+    const uri = imageId ? signedUrls.get(imageId) : undefined;
+    return (
+      <View style={styles.reorderTile}>
+        {imageId && uri ? (
+          <Image
+            source={{ uri, cacheKey: itemImageCacheKey(identity, imageId, COMPACT_IMAGE_TIER, gridServedTiers) }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+          />
+        ) : (
+          <View style={styles.thumbPlaceholder} />
+        )}
+      </View>
+    );
   }
 
   // Move list row — tap-to-select, the same selectedIds/toggleItemSelected
@@ -2103,7 +2160,10 @@ export default function CollectionFolderScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ headerShown: false }} />
+      {/* No swipe-back while reordering: an edge swipe that starts as a
+          drag in the left column must never leave (and drop the draft, or
+          abandon a save in flight). Cancel/Done are the way out. */}
+      <Stack.Screen options={{ headerShown: false, gestureEnabled: !reorderMode }} />
       {report.sheet}
       <SafeAreaView style={styles.container} edges={['bottom']}>
         {isCardMode ? (
@@ -2234,7 +2294,14 @@ export default function CollectionFolderScreen() {
           <>
             <View style={[styles.headerTop, { paddingTop: insets.top + 10 }]}>
               {reorderMode ? (
-                <Pressable onPress={handleReorderCancel} hitSlop={10} disabled={savingReorder}>
+                // Disabled mid-save (it would abandon it) and while a card is
+                // lifted (a second finger can't end the mode mid-drag).
+                <Pressable
+                  onPress={handleReorderCancel}
+                  hitSlop={10}
+                  disabled={savingReorder || reorderDragActive}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel reordering">
                   <Text style={[styles.selectCancelText, savingReorder && styles.selectCancelTextDisabled]}>
                     Cancel
                   </Text>
@@ -2259,7 +2326,7 @@ export default function CollectionFolderScreen() {
                   <Pressable
                     onPress={handleReorderDone}
                     hitSlop={10}
-                    disabled={savingReorder}
+                    disabled={savingReorder || reorderDragActive}
                     style={styles.reorderDoneBtn}
                     accessibilityRole="button"
                     accessibilityLabel="Done reordering">
@@ -2416,8 +2483,8 @@ export default function CollectionFolderScreen() {
                       ? 'empty-state'
                       : row.kind === 'reorderHint'
                         ? 'reorder-hint'
-                        : row.kind === 'reorderItem'
-                          ? `reorder-${row.item.id}`
+                        : row.kind === 'reorderGrid'
+                          ? 'reorder-grid'
                           : row.kind === 'moveHint'
                             ? 'move-hint'
                             : row.kind === 'moveItem'
@@ -2459,22 +2526,63 @@ export default function CollectionFolderScreen() {
                   paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 24 + (selectMode ? BULK_BAR_RESERVED_HEIGHT : 0),
                 },
               ]}
-              onScroll={navbarOnScroll}
+              onScroll={handleGridScroll}
               scrollEventThrottle={scrollEventThrottle}
+              // Reorder mode: the list holds still under a lifted card (the
+              // grid's edge auto-scroll moves it instead), and these three
+              // keep what that auto-scroll measures against current.
+              scrollEnabled={!reorderDragActive}
+              onLayout={(e) => {
+                gridListFrameRef.current = { top: e.nativeEvent.layout.y, height: e.nativeEvent.layout.height };
+              }}
+              onContentSizeChange={(_w, h) => {
+                gridContentHeightRef.current = h;
+              }}
               onEndReached={handleGridEndReached}
               onEndReachedThreshold={0.5}
               renderItem={({ item: row }) => {
-                if (row.kind === 'sticky') return renderFolderStickyBar();
+                if (row.kind === 'sticky') {
+                  return (
+                    <View
+                      onLayout={(e) => {
+                        stickyBarHeightRef.current = e.nativeEvent.layout.height;
+                      }}>
+                      {renderFolderStickyBar()}
+                    </View>
+                  );
+                }
                 if (row.kind === 'about') return renderFolderAbout();
                 if (row.kind === 'empty') return emptyStateContent;
                 if (row.kind === 'reorderHint') {
                   return (
-                    <Text style={styles.reorderHint}>
-                      Tap items in the order you want them. Tap again to undo. The rest keep their current order.
+                    <Text
+                      style={[styles.reorderHint, reorderSaveFailed && styles.reorderHintError]}
+                      accessibilityLiveRegion="polite">
+                      {savingReorder
+                        ? 'Saving the new order…'
+                        : reorderSaveFailed
+                          ? "Couldn't save the new order, so your previous order was restored. Arrange your items again and tap Done to retry."
+                          : 'Press and hold an item, then drag it to a new spot. Tap Done to save.'}
                     </Text>
                   );
                 }
-                if (row.kind === 'reorderItem') return renderReorderRow(row.item, row.position);
+                if (row.kind === 'reorderGrid') {
+                  return (
+                    <CollectionReorderGrid
+                      items={reorderDraftItems}
+                      geometry={reorderGeometry}
+                      enabled={!savingReorder}
+                      onReorder={handleReorderDrop}
+                      onDragActiveChange={setReorderDragActive}
+                      autoScroll={reorderAutoScroll}
+                      renderItem={renderReorderTile}
+                      accessibilityLabelFor={(item, index) =>
+                        `${item.title ?? item.player ?? 'Card'}, position ${index + 1} of ${reorderDraftItems.length}`
+                      }
+                      testIDFor={(item) => `reorder-item-${item.id}`}
+                    />
+                  );
+                }
                 if (row.kind === 'moveHint') {
                   return (
                     <View style={styles.moveHintRow}>
@@ -2513,9 +2621,12 @@ export default function CollectionFolderScreen() {
               shows in the header ("N Selected"). */}
           <View style={styles.bulkBarInner}>
             <View style={styles.bulkBarActions}>
-              <Pressable style={styles.bulkBarReorderBtn} onPress={handleEnterReorderMode}>
-                <Text style={styles.bulkBarReorderBtnText}>Reorder</Text>
-              </Pressable>
+              {/* Reorder is owner-only (the RPC refuses anyone else anyway). */}
+              {isOwner && (
+                <Pressable style={styles.bulkBarReorderBtn} onPress={handleEnterReorderMode}>
+                  <Text style={styles.bulkBarReorderBtnText}>Reorder</Text>
+                </Pressable>
+              )}
               {/* Always enabled, like Reorder — picks the action; the items
                   are chosen in the Move list it opens, which starts clean. */}
               <Pressable style={styles.bulkBarMoveBtn} onPress={handleEnterMoveList}>
@@ -2576,6 +2687,9 @@ export default function CollectionFolderScreen() {
           onSaved={(updated) => setFolder(updated)}
           onDeleted={() => router.back()}
           onChangeCover={openCoverMenu}
+          // Offered only where Reorder mode exists (the default grid) and
+          // there's something to arrange.
+          onReorderItems={!isCardMode && cardItems.length >= 2 ? openReorderFromMenu : undefined}
         />
       )}
 
@@ -3157,40 +3271,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Reorder mode (tap-to-rank) — a subtler border than thumbSelected's
-  // (2px vs 3px, per "subtle selected border/overlay"), distinct enough to
-  // never be confused with Select mode's own accent border even though
-  // they use the same color, since the two modes are mutually exclusive
-  // and never render at the same time anyway.
-  thumbRanked: {
-    borderWidth: 2,
-    borderColor: PV2.actionPrimary,
-  },
-  // The prominent numbered badge tap-to-rank relies on — deliberately
-  // larger and higher-contrast than selectionBadge (Select mode's plain
-  // checkmark) so a rank number reads clearly at a glance across a grid of
-  // many ranked tiles, not just "is this one selected or not."
-  rankBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    minWidth: 26,
-    height: 26,
-    borderRadius: 13,
-    paddingHorizontal: 6,
-    backgroundColor: PV2.actionPrimaryFill,
-    borderWidth: 1.5,
-    borderColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankBadgeText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  // Reorder list (reorder mode only) — dark rows on the page background,
-  // hairline separators, thumbnail left, rank right.
+  // Reorder mode — the one-line instruction/status row above the drag grid,
+  // and each grid cell's thumbnail (the cell itself is sized by the grid).
   reorderHint: {
     color: PV2.textTertiary,
     fontSize: 12,
@@ -3199,6 +3281,17 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 8,
   },
+  reorderHintError: {
+    color: PV2.accent,
+  },
+  reorderTile: {
+    flex: 1,
+    borderRadius: GRID_CARD_RADIUS,
+    overflow: 'hidden',
+    backgroundColor: PV2.collectorPanelBg,
+  },
+  // Compact item list (the Move list) — dark rows on the page background,
+  // hairline separators, thumbnail left, check right.
   reorderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3241,17 +3334,6 @@ const styles = StyleSheet.create({
     color: PV2.textSecondary,
     fontSize: 12,
   },
-  reorderRankBadge: {
-    minWidth: 26,
-    height: 26,
-    borderRadius: 13,
-    paddingHorizontal: 6,
-    backgroundColor: PV2.actionPrimaryFill,
-    borderWidth: 1.5,
-    borderColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   moveHintRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3280,14 +3362,6 @@ const styles = StyleSheet.create({
   },
   moveHeaderBtnDisabled: {
     color: PV2.textTertiary,
-  },
-  reorderPosition: {
-    minWidth: 26,
-    textAlign: 'center',
-    color: PV2.textTertiary,
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
   emptyWrap: {
     flex: 1,

@@ -42,6 +42,10 @@ type Props = {
   // the actual cover-change logic (it already has this folder's items and
   // signed image URLs loaded), so this modal only needs to hand off to it.
   onChangeCover: () => void;
+  // Opens the folder screen's drag-to-reorder mode (Reorder Items). Omitted
+  // where that mode isn't available (fewer than 2 items, or the per-player
+  // view) — the row is then not shown.
+  onReorderItems?: () => void;
 };
 
 // Rename / visibility / delete for one folder — extracted from the legacy
@@ -63,7 +67,16 @@ type Props = {
 // actually picks something, never bundled into this modal's Save.
 // deleteFolder() below still cleans up a folder's own uploaded cover
 // object on folder deletion, independent of this.
-export function FolderEditModal({ visible, folder, currentUserId, onClose, onSaved, onDeleted, onChangeCover }: Props) {
+export function FolderEditModal({
+  visible,
+  folder,
+  currentUserId,
+  onClose,
+  onSaved,
+  onDeleted,
+  onChangeCover,
+  onReorderItems,
+}: Props) {
   const [editName, setEditName] = useState('');
   const [editIsPublic, setEditIsPublic] = useState(true);
   // Display-only derivation — the underlying state/DB field stays
@@ -225,6 +238,21 @@ export function FolderEditModal({ visible, folder, currentUserId, onClose, onSav
             <Text style={styles.modalCoverRowLabel}>Change Cover</Text>
             <IconSymbol name="chevron.right" size={16} color={PV2.textTertiary} />
           </TouchableOpacity>
+
+          {/* Reorder Items — hands off to the parent screen's drag-to-
+              reorder mode, the same way Change Cover does. Unsaved edits
+              above are left alone, exactly as Change Cover leaves them. */}
+          {onReorderItems && (
+            <TouchableOpacity
+              style={styles.modalCoverRow}
+              onPress={onReorderItems}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="Reorder Items">
+              <Text style={styles.modalCoverRowLabel}>Reorder Items</Text>
+              <IconSymbol name="chevron.right" size={16} color={PV2.textTertiary} />
+            </TouchableOpacity>
+          )}
 
           {/* Private toggle */}
           <View style={styles.modalToggleRow}>
