@@ -43,6 +43,8 @@ import { FolderCoverItemPicker } from '@/components/collection/folder-cover-item
 import { FolderCoverMenu } from '@/components/collection/folder-cover-menu';
 import { GalleryCommentsSheet } from '@/components/collection/gallery-comments-sheet';
 import { FolderEditModal } from '@/components/collection/folder-edit-modal';
+import { AddExistingItemsModal } from '@/components/collection/add-existing-items-modal';
+import { AddToCollectionsModal } from '@/components/item-detail/add-to-collections-modal';
 import { MoveItemModal } from '@/components/item-detail/move-item-modal';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { CollectorTagSheet } from '@/components/tagging/collector-tag-sheet';
@@ -91,6 +93,8 @@ import {
 import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages, prepareFolderShareImage } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
+import { fetchPlacementCounts, removeItemsFromCollection } from '@/lib/collection-memberships';
+import { itemsOnlyInOneCollection } from '@/lib/collection-membership-rules';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 import type { CollectionItem, Folder, FolderCoverCrop } from '@/types';
@@ -190,6 +194,9 @@ type FolderGridRow =
   | { kind: 'reorderGrid' }
   | { kind: 'moveHint' }
   | { kind: 'moveItem'; item: CollectionItem };
+
+// The compact list's header button, per action (see listAction).
+const LIST_ACTION_LABEL = { move: 'Move', add: 'Add To', remove: 'Remove' } as const;
 
 // Move list row — thumbnail height (card-ratio width), and the row's
 // vertical padding around it: 56 + 2 * 8 = 72pt rows, several times denser
@@ -610,9 +617,120 @@ export default function CollectionFolderScreen() {
   // button then opens the existing MoveItemModal unchanged.
   const [moveListMode, setMoveListMode] = useState(false);
 
+  // Which action the compact list is choosing items for: the bulk bar's
+  // Move, or (from its More button) Add to other collections / Remove from
+  // this one. Same list, same selection; only the header button differs.
+  const [listAction, setListAction] = useState<'move' | 'add' | 'remove'>('move');
+  const [showBulkAddModal, setShowBulkAddModal] = useState(false);
+  const [removingFromCollection, setRemovingFromCollection] = useState(false);
+  const [showAddExisting, setShowAddExisting] = useState(false);
+
   function handleEnterMoveList() {
+    handleEnterListFor('move');
+  }
+
+  function handleEnterListFor(action: 'move' | 'add' | 'remove') {
+    setListAction(action);
     setSelectedIds(new Set());
     setMoveListMode(true);
+  }
+
+  function openMoreActions() {
+    Alert.alert('More Actions', undefined, [
+      { text: 'Add to Other Collections', onPress: () => handleEnterListFor('add') },
+      { text: 'Remove from This Collection', onPress: () => handleEnterListFor('remove') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }
+
+  function handleListAction() {
+    if (selectedIds.size === 0) return;
+    if (listAction === 'move') setShowBulkMoveModal(true);
+    else if (listAction === 'add') setShowBulkAddModal(true);
+    else void confirmRemoveFromCollection();
+  }
+
+  // Multiple collections per item: the selected items now also appear in
+  // the chosen collections; they stay here too.
+  function handleBulkAdded(added: number, folderNames: string[], folderIds: string[]) {
+    setShowBulkAddModal(false);
+    cancelSelectMode();
+    invalidateFolderCoversForItemChange(folderIds, currentUserId);
+    if (currentUserId) invalidateOwnProfileCache(currentUserId);
+    const where = folderNames.length === 1 ? folderNames[0] : `${folderNames.length} collections`;
+    Alert.alert(
+      added ? 'Added' : 'Already there',
+      added ? `Added ${added === 1 ? '1 item' : `${added} items`} to ${where}.` : `The selected items are already in ${where}.`,
+    );
+  }
+
+  // Remove = this collection stops showing the items; they stay in every
+  // other collection they're in. Never the item's last collection.
+  async function confirmRemoveFromCollection() {
+    if (!folderId || removingFromCollection) return;
+    const ids = Array.from(selectedIds);
+    let counts: Map<string, number>;
+    try {
+      counts = await fetchPlacementCounts(ids);
+    } catch {
+      Alert.alert('Couldn’t remove', 'Something went wrong. Please try again.');
+      return;
+    }
+    const onlyHere = new Set(itemsOnlyInOneCollection(ids, counts));
+    const removable = ids.filter((id) => !onlyHere.has(id));
+    if (!removable.length) {
+      Alert.alert(
+        'Can’t Remove',
+        `${ids.length === 1 ? 'This item is' : 'These items are'} only in this collection. An item has to stay in at least one collection — move or delete ${ids.length === 1 ? 'it' : 'them'} instead.`,
+      );
+      return;
+    }
+    const n = removable.length;
+    const what = n === 1 ? '1 item' : `${n} items`;
+    const skipped = onlyHere.size
+      ? `\n\n${onlyHere.size === 1 ? '1 selected item is' : `${onlyHere.size} selected items are`} only in this collection, so ${onlyHere.size === 1 ? 'it stays' : 'they stay'}.`
+      : '';
+    Alert.alert(
+      'Remove from Collection',
+      `Remove ${what} from “${folder?.name ?? 'this collection'}”? ${n === 1 ? 'It stays' : 'They stay'} in your other collections and ${n === 1 ? 'isn’t' : 'aren’t'} deleted.${skipped}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => void removeFromCollection(removable) },
+      ],
+    );
+  }
+
+  async function removeFromCollection(ids: string[]) {
+    if (!folderId) return;
+    setRemovingFromCollection(true);
+    try {
+      const result = await removeItemsFromCollection(folderId, ids);
+      if (!result.ok) {
+        Alert.alert('Couldn’t remove', result.message);
+        return;
+      }
+      // Hidden at once, like a move away; the refetch then confirms it.
+      setMovedAway({ ids: new Set(ids), from: items });
+      // This collection's cover may have been one of them, and an item whose
+      // home this was now has a different home.
+      invalidateFolderCoversForItemChange([folderId, ...items.filter((i) => ids.includes(i.id)).map((i) => i.folder_id)], currentUserId);
+      cancelSelectMode();
+      refreshItems();
+      refreshTally();
+      if (currentUserId) invalidateOwnProfileCache(currentUserId);
+      Alert.alert('Removed', `Removed ${ids.length === 1 ? '1 item' : `${ids.length} items`} from this collection.`);
+    } finally {
+      setRemovingFromCollection(false);
+    }
+  }
+
+  function handleExistingItemsAdded(added: number) {
+    setShowAddExisting(false);
+    refreshItems();
+    refreshTally();
+    if (folderId) invalidateFolderCoversForItemChange([folderId], currentUserId);
+    if (currentUserId) invalidateOwnProfileCache(currentUserId);
+    Alert.alert(added ? 'Added' : 'Already here', added ? `Added ${added === 1 ? '1 item' : `${added} items`}.` : 'Those items are already in this collection.');
   }
   // Items just moved out, hidden from this folder at once instead of
   // waiting on the background refetch. Scoped to the exact `items` array
@@ -764,6 +882,7 @@ export default function CollectionFolderScreen() {
   }
 
   const folderTitle = folder?.name || passedTitle || 'Collection';
+  const existingItemIds = useMemo(() => new Set(items.map((i) => i.id)), [items]);
   // Optional Collection/Gallery metadata (lib/folder-metadata.ts) — read
   // straight off the folder row this screen already loads (select('*')),
   // so no extra query. Only populated parts render; a folder with none
@@ -1124,7 +1243,9 @@ export default function CollectionFolderScreen() {
       if (heroIdx !== -1) goToHeroIndex(heroIdx);
     }
     prefetchItemDetailImages([item.primary_image_id]);
-    router.push({ pathname: '/item/[id]', params: { id: item.id } });
+    // fromCollection: this collection, so the item's Move takes it out of
+    // here (it may be linked here from its home elsewhere).
+    router.push({ pathname: '/item/[id]', params: { id: item.id, ...(folderId ? { fromCollection: folderId } : {}) } });
   }
 
   // Same /item/new + folderId/folderName params app/folder/[id].tsx and
@@ -2341,16 +2462,21 @@ export default function CollectionFolderScreen() {
                 <View style={styles.reorderHeaderRight}>
                   <Text style={styles.selectCountText}>{selectedIds.size} Selected</Text>
                   <Pressable
-                    onPress={() => setShowBulkMoveModal(true)}
+                    onPress={handleListAction}
                     hitSlop={10}
-                    disabled={selectedIds.size === 0}
+                    disabled={selectedIds.size === 0 || removingFromCollection}
                     style={styles.reorderDoneBtn}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: selectedIds.size === 0 }}
-                    accessibilityLabel={`Move ${selectedIds.size} selected`}>
-                    <Text style={[styles.reorderDoneText, selectedIds.size === 0 && styles.moveHeaderBtnDisabled]}>
-                      Move
-                    </Text>
+                    accessibilityLabel={`${LIST_ACTION_LABEL[listAction]} ${selectedIds.size} selected`}
+                    testID="collection-list-action">
+                    {removingFromCollection ? (
+                      <ActivityIndicator size="small" color={PV2.actionPrimary} />
+                    ) : (
+                      <Text style={[styles.reorderDoneText, selectedIds.size === 0 && styles.moveHeaderBtnDisabled]}>
+                        {LIST_ACTION_LABEL[listAction]}
+                      </Text>
+                    )}
                   </Pressable>
                 </View>
               ) : selectMode ? (
@@ -2632,6 +2758,18 @@ export default function CollectionFolderScreen() {
               <Pressable style={styles.bulkBarMoveBtn} onPress={handleEnterMoveList}>
                 <Text style={styles.bulkBarMoveBtnText}>Move</Text>
               </Pressable>
+              {/* Add to other collections / Remove from this one (owner-only;
+                  the RPCs refuse anyone else anyway). */}
+              {isOwner && (
+                <Pressable
+                  style={styles.bulkBarReorderBtn}
+                  onPress={openMoreActions}
+                  accessibilityRole="button"
+                  accessibilityLabel="More actions"
+                  testID="collection-bulk-more">
+                  <IconSymbol name="ellipsis" size={18} color={PV2.textPrimary} />
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
@@ -2649,10 +2787,39 @@ export default function CollectionFolderScreen() {
         />
       )}
 
+      {isOwner && currentUserId && (
+        <AddToCollectionsModal
+          visible={showBulkAddModal}
+          currentUserId={currentUserId}
+          items={items
+            .filter((i) => selectedIds.has(i.id))
+            .map((i) => ({ id: i.id, is_public: i.is_public, folder_id: i.folder_id }))}
+          alreadyInFolderIds={folderId ? [folderId] : []}
+          onClose={() => setShowBulkAddModal(false)}
+          onAdded={handleBulkAdded}
+        />
+      )}
+
+      {isOwner && folderId && (
+        <AddExistingItemsModal
+          visible={showAddExisting}
+          currentUserId={currentUserId}
+          folderId={folderId}
+          folderName={folderTitle}
+          existingItemIds={existingItemIds}
+          onClose={() => setShowAddExisting(false)}
+          onAdded={handleExistingItemsAdded}
+        />
+      )}
+
       {isOwner && (
         <CollectionAddMenu
           visible={showAddMenu}
           onClose={() => setShowAddMenu(false)}
+          onAddExisting={() => {
+            setShowAddMenu(false);
+            setShowAddExisting(true);
+          }}
           onAddFolder={() => {
             setShowAddMenu(false);
             setShowCreateFolderModal(true);

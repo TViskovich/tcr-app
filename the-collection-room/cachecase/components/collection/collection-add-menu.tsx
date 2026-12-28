@@ -38,6 +38,10 @@ type Props = {
   onClose: () => void;
   onAddFolder: () => void;
   onAddItem: () => void;
+  // Optional "Add Existing Items" — place items the owner already has (in
+  // other collections) here too, without copying them. The Collections
+  // screen's "+ Add" passes it; omitted, the menu is unchanged.
+  onAddExisting?: () => void;
   // Optional "Search Collections" field above the options — Profile V2's
   // owner long-press only. Searches the owner's own collections (private
   // and nested ones included); choosing a result calls onSelect, and the
@@ -56,7 +60,7 @@ type Props = {
 
 type MenuOption = {
   id: string;
-  icon: 'folder.fill' | 'rectangle.stack.fill';
+  icon: 'folder.fill' | 'rectangle.stack.fill' | 'square.grid.2x2';
   title: string;
   subtitle: string;
   onSelect: () => void;
@@ -75,6 +79,7 @@ export function CollectionAddMenu({
   onClose,
   onAddFolder,
   onAddItem,
+  onAddExisting,
   search: searchConfig,
   toggleOption,
 }: Props) {
@@ -108,6 +113,17 @@ export function CollectionAddMenu({
       subtitle: 'Add a card to a collection',
       onSelect: onAddItem,
     },
+    ...(onAddExisting
+      ? [
+          {
+            id: 'existing',
+            icon: 'square.grid.2x2' as const,
+            title: 'Add Existing Items',
+            subtitle: 'Also show items from your other collections here',
+            onSelect: onAddExisting,
+          },
+        ]
+      : []),
     {
       id: 'folder',
       icon: 'folder.fill',

@@ -25,9 +25,13 @@ import { useSignedFolderCovers } from '@/hooks/use-signed-folder-covers';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import { useAuth } from '@/lib/auth';
-import { createFolderSharePost, fetchShareableFolderItems, type FolderShareItem } from '@/lib/folder-share-post';
+import {
+  createFolderSharePost,
+  fetchShareableFolderItems,
+  fetchShareablePhotographedItems,
+  type FolderShareItem,
+} from '@/lib/folder-share-post';
 import { DETAIL_IMAGE_TIER } from '@/lib/image-tiers';
-import { attachPrimaryImageIds } from '@/lib/item-images';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
@@ -103,23 +107,19 @@ async function fetchOtherUsersFolder(
 
 async function resolveCoverPlan(folder: OwnedFolder): Promise<CoverPlan> {
   if (folder.cover_source === 'upload') return { kind: 'upload' };
-  // Eligible = public, active, has a primary photo (what the server allows).
-  let query = supabase
-    .from('collection_items')
-    .select('id')
-    .eq('folder_id', folder.id)
-    .eq('collection_status', 'active')
-    .eq('is_public', true);
-  if (folder.cover_source === 'item') {
-    if (!folder.cover_item_id) return { kind: 'none' };
-    query = query.eq('id', folder.cover_item_id);
-  } else {
-    query = query.order('created_at', { ascending: false });
+  // Eligible = what create-snapshot-post allows: public, active, with a
+  // primary photo, including items linked in from a public home collection.
+  let eligible: Awaited<ReturnType<typeof fetchShareablePhotographedItems>>;
+  try {
+    eligible = await fetchShareablePhotographedItems(folder.id);
+  } catch {
+    return { kind: 'none' };
   }
-  const { data } = await query.limit(50);
-  const withImages = await attachPrimaryImageIds((data ?? []) as { id: string }[]);
-  const first = withImages.find((i) => !!i.primary_image_id);
-  return first?.primary_image_id ? { kind: 'item', imageId: first.primary_image_id } : { kind: 'none' };
+  const first =
+    folder.cover_source === 'item'
+      ? (folder.cover_item_id ? eligible.find((i) => i.id === folder.cover_item_id) : undefined)
+      : [...eligible].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
+  return first ? { kind: 'item', imageId: first.primary_image_id } : { kind: 'none' };
 }
 
 // Create menu (or a folder's Share sheet) -> Share Folder. Step 1: pick one of your own folders (only

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { fetchActiveItemCounts, PLACED_ITEM_SELECT, type PlacementRow, placedItem } from '@/lib/collection-memberships';
 import { attachPrimaryImageIds } from '@/lib/item-images';
 import { supabase } from '@/lib/supabase';
 import type { CollectionItem, Folder } from '@/types';
@@ -10,17 +11,22 @@ export async function resolveCovers(folders: Folder[]): Promise<Folder[]> {
   const firstCardIds = folders.filter(f => f.cover_source === 'first_card').map(f => f.id);
   if (!firstCardIds.length) return folders;
 
-  const { data: items } = await supabase
-    .from('collection_items')
-    .select('folder_id, image_url')
-    .eq('collection_status', 'active')
-    .in('folder_id', firstCardIds)
-    .order('created_at', { ascending: false });
+  // Every active item placed in the collection (linked items included),
+  // newest item first.
+  const { data: placements } = await supabase
+    .from('collection_item_memberships')
+    .select('folder_id, item:collection_items!inner(image_url, created_at, collection_status)')
+    .eq('item.collection_status', 'active')
+    .in('folder_id', firstCardIds);
 
+  type CoverRow = { folder_id: string; item: { image_url: string | null; created_at: string } };
+  const newestFirst = ((placements ?? []) as unknown as CoverRow[]).sort((a, b) =>
+    b.item.created_at.localeCompare(a.item.created_at),
+  );
   const firstByFolder = new Map<string, string | null>();
-  for (const item of (items ?? []) as { folder_id: string; image_url: string | null }[]) {
-    if (!firstByFolder.has(item.folder_id)) {
-      firstByFolder.set(item.folder_id, item.image_url);
+  for (const row of newestFirst) {
+    if (!firstByFolder.has(row.folder_id)) {
+      firstByFolder.set(row.folder_id, row.item.image_url);
     }
   }
 
@@ -48,10 +54,10 @@ async function fetchPreviewItems(folderIds: string[]): Promise<Record<string, Co
   const results = await Promise.all(
     folderIds.map(id =>
       supabase
-        .from('collection_items')
-        .select('*')
+        .from('collection_item_memberships')
+        .select(PLACED_ITEM_SELECT)
         .eq('folder_id', id)
-        .eq('collection_status', 'active')
+        .eq('item.collection_status', 'active')
         // Manual folder ordering (supabase/migrations/
         // 20260912120000_add_collection_item_manual_ordering.sql) — this
         // order clause is what determines WHICH items are even fetched,
@@ -66,15 +72,21 @@ async function fetchPreviewItems(folderIds: string[]): Promise<Record<string, Co
   );
   // One flat batched primary_image_id lookup across every folder's preview
   // items combined — not one per folder — then re-split back by folder.
-  const allItems = results.flatMap((r) => (r.data ?? []) as CollectionItem[]);
+  // Each collection's own placement position becomes the item's sort_order
+  // here (lib/collection-memberships.ts placedItem).
+  const placedByFolder = results.map((r) =>
+    ((r.data ?? []) as unknown as PlacementRow<CollectionItem>[]).map(placedItem),
+  );
+  const allItems = placedByFolder.flat();
   const withPrimaryIds = await attachPrimaryImageIds(allItems);
   const byItemId = new Map(withPrimaryIds.map((i) => [i.id, i]));
 
   const byFolder: Record<string, CollectionItem[]> = {};
   folderIds.forEach((id, i) => {
-    byFolder[id] = ((results[i].data ?? []) as CollectionItem[]).map(
-      (item) => byItemId.get(item.id) ?? item,
-    );
+    byFolder[id] = placedByFolder[i].map((item) => {
+      const enriched = byItemId.get(item.id);
+      return enriched ? { ...enriched, sort_order: item.sort_order } : item;
+    });
   });
   return byFolder;
 }
@@ -127,17 +139,22 @@ export function compareGridEntriesByRecency(a: CollectionGridEntry, b: Collectio
 // as it does to useItems' own query, so a viewer only ever gets the first
 // card they could see by opening that folder. The !fkey hint is required:
 // folders.cover_item_id is a second relationship between the two tables.
-const CHILD_FOLDER_SELECT = '*, collection_items!collection_items_folder_id_fkey(id, collection_item_images(id))';
+// Reads the folder's first PLACEMENT (linked items included), so a child
+// collection whose first item is linked from elsewhere previews it too.
+const CHILD_FOLDER_SELECT =
+  '*, collection_item_memberships(sort_order, item:collection_items!inner(id, collection_status, collection_item_images(id)))';
 
 type ChildFolderRow = Folder & {
-  collection_items?: { id: string; collection_item_images?: { id: string }[] | null }[] | null;
+  collection_item_memberships?:
+    | { item: { id: string; collection_item_images?: { id: string }[] | null } | null }[]
+    | null;
 };
 
 // Strips the embed back off so callers get a plain Folder, plus the derived
 // first_item_image_id (null when the folder has no visible active item, or
 // its first item has no primary image — the tile then uses the cover).
-function toFolderWithFirstItem({ collection_items: firstItems, ...folder }: ChildFolderRow): Folder {
-  const firstItem = firstItems?.[0];
+function toFolderWithFirstItem({ collection_item_memberships: firstPlacements, ...folder }: ChildFolderRow): Folder {
+  const firstItem = firstPlacements?.[0]?.item;
   return { ...folder, first_item_image_id: firstItem?.collection_item_images?.[0]?.id ?? null };
 }
 
@@ -154,10 +171,10 @@ async function queryChildFolders(
     .from('folders')
     .select(CHILD_FOLDER_SELECT)
     .eq('parent_folder_id', parentFolderId)
-    .eq('collection_items.collection_status', 'active')
-    .eq('collection_items.collection_item_images.is_primary', true)
-    .order('sort_order', { referencedTable: 'collection_items', ascending: true })
-    .limit(1, { referencedTable: 'collection_items' })
+    .eq('collection_item_memberships.item.collection_status', 'active')
+    .eq('collection_item_memberships.item.collection_item_images.is_primary', true)
+    .order('sort_order', { referencedTable: 'collection_item_memberships', ascending: true })
+    .limit(1, { referencedTable: 'collection_item_memberships' })
     .order(orderBy, { ascending });
   // The owner's sibling order (folders.sort_order) ties only for rows that
   // were never rearranged; newest first, as before, breaks those.
@@ -352,22 +369,16 @@ export function useFolders(
       const folderIds = resolved.map(f => f.id);
       if (folderIds.length) {
         try {
-          const { data: rows, error: countsError } = await supabase
-            .from('collection_items')
-            .select('folder_id')
-            .eq('collection_status', 'active')
-            .in('folder_id', folderIds);
-          if (!isCurrent()) return;
-
-          if (countsError) {
-            console.error('[useFolders] item-count query failed (best-effort):', countsError.message, countsError);
-          } else {
-            const counts: Record<string, number> = {};
-            for (const row of (rows ?? []) as { folder_id: string }[]) {
-              counts[row.folder_id] = (counts[row.folder_id] ?? 0) + 1;
-            }
-            setItemCounts(counts);
+          // Items placed in each collection, linked items included.
+          let counts: Record<string, number> | null = null;
+          try {
+            counts = await fetchActiveItemCounts(folderIds);
+          } catch (countsError) {
+            const message = countsError instanceof Error ? countsError.message : (countsError as { message?: string })?.message;
+            console.error('[useFolders] item-count query failed (best-effort):', message, countsError);
           }
+          if (!isCurrent()) return;
+          if (counts) setItemCounts(counts);
 
           // Item previews and child-folder previews are both resolved
           // BEFORE previewEntries is published — see buildPreviewEntries'
@@ -647,15 +658,17 @@ export function useItems(folderId: string | undefined) {
     }
     setLoading(true);
     try {
-      const { data, error: queryError } = await supabase
-        .from('collection_items')
-        .select('*')
+      // Every item placed in this collection (its home items and items
+      // linked from elsewhere), in this collection's own saved order — see
+      // fetchPreviewItems' own comment above for why this has to be a real
+      // ORDER BY, not just a client-side re-sort after the fact.
+      const { data: placements, error: queryError } = await supabase
+        .from('collection_item_memberships')
+        .select(PLACED_ITEM_SELECT)
         .eq('folder_id', folderId)
-        .eq('collection_status', 'active')
-        // Manual folder ordering — see fetchPreviewItems' own comment
-        // above for why this has to be a real ORDER BY, not just a
-        // client-side re-sort after the fact.
+        .eq('item.collection_status', 'active')
         .order('sort_order', { ascending: true });
+      const data = ((placements ?? []) as unknown as PlacementRow<CollectionItem>[]).map(placedItem);
 
       if (!isCurrent()) return;
 
@@ -672,7 +685,7 @@ export function useItems(folderId: string | undefined) {
       // still authoritative for every OTHER field; only primary_image_id
       // gets this failure-only fallback.
       const previousIds = new Map(itemsRef.current.map((i) => [i.id, i.primary_image_id]));
-      const withPrimaryIds = await attachPrimaryImageIds((data ?? []) as CollectionItem[], previousIds);
+      const withPrimaryIds = await attachPrimaryImageIds(data, previousIds);
       if (!isCurrent()) return;
       setItems(withPrimaryIds);
       setError(null);
@@ -783,22 +796,33 @@ export function useAllItems(
     // resolve via the item's folder_id, never via folders.cover_item_id —
     // that FK answers "which item is this folder's cover", not "which
     // folder is this item in".
+    // One collection's items: every item PLACED in it (linked items
+    // included), newest first, paged by placement (item_id last keeps the
+    // key total). Same row shape as the all-items query below.
+    const folderPageQuery = async (scopedFolderId: string, from: number) => {
+      let query = supabase
+        .from('collection_item_memberships')
+        .select('item_id, item:collection_items!inner(*, folders!collection_items_folder_id_fkey(is_public))')
+        .eq('folder_id', scopedFolderId)
+        .eq('item.user_id', userId)
+        .eq('item.collection_status', 'active');
+      if (publicOnly) query = query.eq('item.is_public', true);
+      const res = await query.order('item_id', { ascending: true }).range(from, from + ALL_ITEMS_PAGE_SIZE - 1);
+      return { data: res.data ? (res.data as unknown as { item: CollectionItem }[]).map((r) => r.item) : null, error: res.error };
+    };
     const pageQuery = (from: number) => {
+      if (folderId) return folderPageQuery(folderId, from);
       let query = supabase
         .from('collection_items')
         .select('*, folders!collection_items_folder_id_fkey(is_public)')
         .eq('user_id', userId)
         .eq('collection_status', 'active');
       if (publicOnly) query = query.eq('is_public', true);
-      if (folderId) query = query.eq('folder_id', folderId);
       // All items (Profile's Items tab): the owner's profile-wide order
       // (collection_items.profile_sort_order — backfilled from newest-first),
-      // ties broken by id exactly as move_profile_item does. One folder's
-      // items keep their existing newest-first order. Either way the key is
+      // ties broken by id exactly as move_profile_item does. The key is
       // total (id last), so pages never overlap or skip a row.
-      query = folderId
-        ? query.order('created_at', { ascending: false }).order('id', { ascending: true })
-        : query.order('profile_sort_order', { ascending: true }).order('id', { ascending: true });
+      query = query.order('profile_sort_order', { ascending: true }).order('id', { ascending: true });
       return query.range(from, from + ALL_ITEMS_PAGE_SIZE - 1);
     };
     // Every row, a page at a time — a single request stops at the API's row
@@ -823,6 +847,8 @@ export function useAllItems(
       return;
     }
     let rows = (data ?? []) as (CollectionItem & { folders: { is_public: boolean } | null })[];
+    // One collection's items keep their existing newest-first order.
+    if (folderId) rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id));
 
     // Grail-slot visibility exception (supabase/migrations/20260910120000_
     // grail_slot_visibility_exception.sql, "Grail placement = implicit

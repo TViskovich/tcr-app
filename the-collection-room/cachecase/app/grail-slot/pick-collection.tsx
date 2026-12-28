@@ -25,6 +25,7 @@ import { COMPACT_IMAGE_TIER } from '@/lib/image-tiers';
 import { parseGrailChooserParams, type RawGrailChooserParams } from '@/lib/grail-chooser-target';
 import { useAuth } from '@/lib/auth';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
+import { fetchActiveItemCounts } from '@/lib/collection-memberships';
 import { supabase } from '@/lib/supabase';
 import type { Folder } from '@/types';
 import { useBottomContentPadding } from '@/lib/floating-tab-bar-layout';
@@ -79,16 +80,8 @@ function useOwnFoldersForPicker(userId: string | undefined) {
       let counts: Record<string, number> = {};
       const folderIds = sorted.map((f) => f.id);
       if (folderIds.length) {
-        const { data: rows, error: countError } = await supabase
-          .from('collection_items')
-          .select('folder_id')
-          .eq('collection_status', 'active')
-          .in('folder_id', folderIds);
-        if (countError) throw countError;
-        counts = {};
-        for (const row of (rows ?? []) as { folder_id: string }[]) {
-          counts[row.folder_id] = (counts[row.folder_id] ?? 0) + 1;
-        }
+        // Items placed in each collection, linked items included.
+        counts = await fetchActiveItemCounts(folderIds);
       }
 
       if (requestIdRef.current !== requestId) return; // superseded — discard

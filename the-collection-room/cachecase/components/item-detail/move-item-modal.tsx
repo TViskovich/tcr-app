@@ -30,6 +30,9 @@ type BaseProps = {
 type SingleModeProps = BaseProps & {
   mode: 'single';
   item: CollectionItem;
+  // The collection to move it OUT of, when the item was opened from one of
+  // its collections. Defaults to its home (item.folder_id), as before.
+  sourceFolderId?: string;
   // Called once move_collection_items has committed — the caller
   // (app/item/[id].tsx) owns updating its own `item` state (a plain local
   // folder_id patch; nothing else about the item changes on a move) and
@@ -70,7 +73,8 @@ type Props = SingleModeProps | BulkModeProps;
 // modal doesn't have to reconcile a partial-success state on its own.
 export function MoveItemModal(props: Props) {
   const { visible, currentUserId, onClose } = props;
-  const currentFolderId = props.mode === 'single' ? props.item.folder_id : props.sourceFolderId;
+  const currentFolderId =
+    props.mode === 'single' ? (props.sourceFolderId ?? props.item.folder_id) : props.sourceFolderId;
   const selectionCount = props.mode === 'single' ? 1 : props.itemIds.length;
   const title = props.mode === 'single' ? 'Move Item' : `Move ${selectionCount} ${selectionCount === 1 ? 'Item' : 'Items'}`;
 
@@ -109,7 +113,7 @@ export function MoveItemModal(props: Props) {
       // second sort-order-assignment mechanism just for the single-item
       // path would mean two places to keep in sync instead of one.
       const itemIds = props.mode === 'single' ? [props.item.id] : props.itemIds;
-      const sourceFolderId = props.mode === 'single' ? props.item.folder_id : props.sourceFolderId;
+      const sourceFolderId = currentFolderId;
 
       // One atomic server-side transaction for the whole selection — see
       // move_collection_items's own migration comment for the
@@ -329,3 +333,6 @@ const styles = StyleSheet.create({
     color: PV2.textPrimary,
   },
 });
+
+// Shared with AddToCollectionsModal so both collection pickers look the same.
+export const collectionPickerStyles = styles;

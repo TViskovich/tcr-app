@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { resolveCovers } from '@/hooks/use-collection';
+import { fetchActiveItemCounts } from '@/lib/collection-memberships';
 import { supabase } from '@/lib/supabase';
 import type { Folder } from '@/types';
 
@@ -47,16 +48,8 @@ export function useOwnFolders(userId: string | undefined) {
       let counts: Record<string, number> = {};
       const folderIds = resolved.map((f) => f.id);
       if (folderIds.length) {
-        const { data: rows, error: countError } = await supabase
-          .from('collection_items')
-          .select('folder_id')
-          .eq('collection_status', 'active')
-          .in('folder_id', folderIds);
-        if (countError) throw countError;
-        counts = {};
-        for (const row of (rows ?? []) as { folder_id: string }[]) {
-          counts[row.folder_id] = (counts[row.folder_id] ?? 0) + 1;
-        }
+        // Items placed in each collection, linked items included.
+        counts = await fetchActiveItemCounts(folderIds);
       }
 
       if (requestIdRef.current !== requestId) return; // superseded — discard

@@ -149,7 +149,7 @@ export function FolderEditModal({
   function confirmDeleteFolder() {
     Alert.alert(
       'Delete Collection',
-      `Delete "${folder.name}"? This will permanently remove the collection and everything inside it. This can't be undone.`,
+      `Delete "${folder.name}"? This permanently removes the collection and its subcollections. Items that are only in them are deleted; items you've also added to other collections stay there. This can't be undone.`,
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: deleteFolder },

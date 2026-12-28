@@ -32,6 +32,7 @@ import { buildItemImageList, ItemImageCarousel, type CarouselImage } from '@/com
 import { ItemImageGalleryManager } from '@/components/item-detail/item-image-gallery-manager';
 import { ItemMetadataSection, type MetadataRow } from '@/components/item-detail/item-metadata-section';
 import { ItemOwnerRow } from '@/components/item-detail/item-owner-row';
+import { AddToCollectionsModal } from '@/components/item-detail/add-to-collections-modal';
 import { MoveItemModal } from '@/components/item-detail/move-item-modal';
 import { ItemFeaturedIn } from '@/components/item-detail/item-featured-in';
 import { RelatedItemsGrid } from '@/components/item-detail/related-items-grid';
@@ -49,6 +50,7 @@ import { useItemImages } from '@/hooks/use-item-images';
 import { invalidateFolderCoversForItemChange } from '@/hooks/use-signed-folder-covers';
 import { useItemLikes } from '@/hooks/use-item-likes';
 import { useSavedCard } from '@/hooks/use-saved';
+import { fetchItemCollectionIds } from '@/lib/collection-memberships';
 import { tagIconAction } from '@/lib/tag-icon-action';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useRegisteredCardForItem } from '@/hooks/use-registered-card';
@@ -616,7 +618,9 @@ const headerBarStyles = StyleSheet.create({
 // keeps its existing metadata form UI; the hero area swaps to
 // ItemImageGalleryManager (add/remove/reorder/set cover) instead.
 export default function ItemDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string; fromGrails?: string }>();
+  // fromCollection: the collection this item was opened from (its grid),
+  // so Move takes it out of THAT collection rather than its home.
+  const { id, fromCollection } = useLocalSearchParams<{ id: string; fromGrails?: string; fromCollection?: string }>();
   const { session } = useAuth();
   const router = useRouter();
   const currentUserId = session?.user?.id;
@@ -850,6 +854,37 @@ export default function ItemDetailScreen() {
   // — so a re-run of the load effect (e.g. the session resolving after the
   // first load) never sends a second request for the same visit.
   const viewRecordedForRef = useRef<string | null>(null);
+
+  // Every collection this item is in (multiple collections per item), as
+  // this viewer can see them. Loaded beside the item and re-read on focus
+  // and after Add/Move, so Featured In, the pickers and the delete
+  // confirmation stay current. null until the first load.
+  const [collectionIds, setCollectionIds] = useState<string[] | null>(null);
+  const refreshCollectionIds = useCallback(() => {
+    if (!id) return;
+    fetchItemCollectionIds(id)
+      .then(setCollectionIds)
+      .catch((e) => console.warn('[ItemDetail] collection list failed:', e instanceof Error ? e.message : e));
+  }, [id]);
+  useFocusEffect(
+    useCallback(() => {
+      refreshCollectionIds();
+    }, [refreshCollectionIds]),
+  );
+  const [showAddToCollections, setShowAddToCollections] = useState(false);
+  // Move's source: the collection the item was opened from, if it is still
+  // in it; otherwise its home (the original behavior).
+  const moveSourceFolderId =
+    fromCollection && collectionIds?.includes(fromCollection) ? fromCollection : (item?.folder_id ?? undefined);
+
+  function handleAddedToCollections(added: number, folderNames: string[], folderIds: string[]) {
+    setShowAddToCollections(false);
+    refreshCollectionIds();
+    invalidateFolderCoversForItemChange(folderIds, currentUserId);
+    if (currentUserId) invalidateOwnProfileCache(currentUserId);
+    const where = folderNames.length === 1 ? folderNames[0] : `${folderNames.length} collections`;
+    Alert.alert(added ? 'Added' : 'Already there', added ? `Added to ${where}` : `This item is already in ${where}.`);
+  }
 
   useEffect(() => {
     async function fetchItem() {
@@ -1493,8 +1528,13 @@ export default function ItemDetailScreen() {
   // round-trip.
   function handleItemMoved(destinationFolderId: string, folderName: string) {
     // P2.3 Issue 4: both folders' covers may now resolve differently.
-    invalidateFolderCoversForItemChange([item?.folder_id, destinationFolderId], currentUserId);
-    setItem((prev) => (prev ? { ...prev, folder_id: destinationFolderId } : prev));
+    invalidateFolderCoversForItemChange([moveSourceFolderId, item?.folder_id, destinationFolderId], currentUserId);
+    // Moving out of its home makes the destination the new home; moving
+    // out of another collection leaves the home as it was.
+    setItem((prev) =>
+      prev && moveSourceFolderId === prev.folder_id ? { ...prev, folder_id: destinationFolderId } : prev,
+    );
+    refreshCollectionIds();
     setShowMoveModal(false);
     Alert.alert('Moved', `Moved to ${folderName}`);
     // Mark the own-profile cache stale — both the source and destination
@@ -1589,7 +1629,9 @@ export default function ItemDetailScreen() {
     const title = isTransferredOut ? 'Remove from Collection?' : 'Delete Item';
     const body = isTransferredOut
       ? 'This permanently removes this historical item from your collection. It will not affect the transferred Cache ID or the recipient\'s ownership.'
-      : 'Are you sure? This cannot be undone.';
+      : collectionIds && collectionIds.length > 1
+        ? `This permanently deletes the item from all ${collectionIds.length} collections it’s in. This cannot be undone.`
+        : 'Are you sure? This cannot be undone.';
     Alert.alert(
       title,
       body,
@@ -2469,6 +2511,14 @@ export default function ItemDetailScreen() {
               <Text style={editStyles.sectionHeader}>Organization</Text>
               <TouchableOpacity
                 style={editStyles.moveRow}
+                onPress={() => setShowAddToCollections(true)}
+                activeOpacity={0.7}
+                testID="item-add-to-collections">
+                <Text style={editStyles.moveRowLabel}>Add to Collections</Text>
+                <IconSymbol name="chevron.right" size={16} color={PV2.textTertiary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={editStyles.moveRow}
                 onPress={() => setShowMoveModal(true)}
                 activeOpacity={0.7}>
                 <Text style={editStyles.moveRowLabel}>Move to Another Folder</Text>
@@ -2612,7 +2662,7 @@ export default function ItemDetailScreen() {
               {/* The collection path this item lives in, each level linking
                   to that collection. Not shown for transferred-out items
                   (separate branch above) — they're no longer in it. */}
-              <ItemFeaturedIn folderId={item.folder_id} />
+              <ItemFeaturedIn folderId={item.folder_id} otherFolderIds={collectionIds ?? []} />
 
               <RelatedItemsGrid />
 
@@ -2693,9 +2743,21 @@ export default function ItemDetailScreen() {
           mode="single"
           visible={showMoveModal}
           item={item}
+          sourceFolderId={moveSourceFolderId}
           currentUserId={currentUserId}
           onClose={() => setShowMoveModal(false)}
           onMoved={handleItemMoved}
+        />
+      )}
+
+      {isOwner && item && (
+        <AddToCollectionsModal
+          visible={showAddToCollections}
+          currentUserId={currentUserId}
+          items={[{ id: item.id, is_public: item.is_public, folder_id: item.folder_id }]}
+          alreadyInFolderIds={collectionIds ?? [item.folder_id]}
+          onClose={() => setShowAddToCollections(false)}
+          onAdded={handleAddedToCollections}
         />
       )}
 

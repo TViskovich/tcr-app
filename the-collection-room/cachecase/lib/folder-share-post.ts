@@ -1,3 +1,4 @@
+import { folderVisibleToOthers, type FolderPrivacy } from '@/lib/collection-membership-rules';
 import { attachPrimaryImageIds } from '@/lib/item-images';
 import { notifyOwnPostsChanged } from '@/lib/own-profile-refresh';
 import { supabase } from '@/lib/supabase';
@@ -100,16 +101,7 @@ export async function fetchFolderOwnerIds(
 export async function fetchShareableFolderItems(
   folderId: string,
 ): Promise<{ items: FolderShareItem[]; total: number }> {
-  const { data, error } = await supabase
-    .from('collection_items')
-    .select('id, title')
-    .eq('folder_id', folderId)
-    .eq('collection_status', 'active')
-    .eq('is_public', true)
-    .order('sort_order', { ascending: true });
-  if (error) throw error;
-  const withImages = await attachPrimaryImageIds((data ?? []) as { id: string; title: string | null }[]);
-  const photographed = withImages.filter((i) => !!i.primary_image_id);
+  const photographed = await fetchShareablePhotographedItems(folderId);
   return {
     total: photographed.length,
     items: photographed.slice(0, FOLDER_SHARE_MAX_ITEMS).map((i) => ({
@@ -120,6 +112,41 @@ export async function fetchShareableFolderItems(
       primary_image_id: i.primary_image_id,
     })),
   };
+}
+
+export type ShareableItem = { id: string; title: string | null; created_at: string; primary_image_id: string };
+
+// The folder's items a folder_share post may include, in the folder's own
+// order, mirroring create-snapshot-post: its placements (so items linked in
+// from other collections count), active and public, with a primary photo —
+// and a linked item only when its home collection is public too (folder and
+// every parent). The server is the authority; this only mirrors it for UI.
+export async function fetchShareablePhotographedItems(folderId: string): Promise<ShareableItem[]> {
+  const { data, error } = await supabase
+    .from('collection_item_memberships')
+    .select('sort_order, item:collection_items!inner(id, title, created_at, folder_id, user_id)')
+    .eq('folder_id', folderId)
+    .eq('item.collection_status', 'active')
+    .eq('item.is_public', true)
+    .order('sort_order', { ascending: true });
+  if (error) throw error;
+  type Row = { id: string; title: string | null; created_at: string; folder_id: string; user_id: string };
+  const placed = ((data ?? []) as unknown as { item: Row | null }[]).flatMap((r) => (r.item ? [r.item] : []));
+
+  const linkedOwners = [...new Set(placed.filter((i) => i.folder_id !== folderId).map((i) => i.user_id))];
+  let foldersById = new Map<string, FolderPrivacy>();
+  if (linkedOwners.length) {
+    const { data: folders, error: foldersError } = await supabase
+      .from('folders')
+      .select('id, is_public, parent_folder_id')
+      .in('user_id', linkedOwners);
+    if (foldersError) throw foldersError;
+    foldersById = new Map(((folders ?? []) as FolderPrivacy[]).map((f) => [f.id, f]));
+  }
+  const eligible = placed.filter((i) => i.folder_id === folderId || folderVisibleToOthers(i.folder_id, foldersById));
+
+  const withImages = await attachPrimaryImageIds(eligible.map((i) => ({ id: i.id, title: i.title, created_at: i.created_at })));
+  return withImages.flatMap((i) => (i.primary_image_id ? [{ ...i, primary_image_id: i.primary_image_id }] : []));
 }
 
 // All-or-nothing creation via the create-snapshot-post Edge Function (image
