@@ -32,7 +32,7 @@ SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public'
              AND (qual LIKE '%private.account_is_hidden(%' OR qual LIKE '%private.conversation_has_hidden_participant(%')), 0,
   'no lifecycle guard calls a function per row');
 SELECT ok((SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND policyname = 'account_lifecycle_read_guard'
-             AND qual LIKE '%hidden_account_ids%') = 22, 'all 22 owner-hiding guards use the per-query hidden set');
+             AND qual LIKE '%hidden_account_ids%') = 23, 'all 23 owner-hiding guards use the per-query hidden set (20261228120000 adds collection_item_memberships)');
 SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND policyname = 'account_lifecycle_conversation_guard'
              AND qual LIKE '%hidden_conversation_ids%'), 3, 'the three conversation guards use the per-query set');
 SELECT is((SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public'

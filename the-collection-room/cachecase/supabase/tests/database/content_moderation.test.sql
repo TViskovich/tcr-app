@@ -56,8 +56,8 @@ SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.
                                'moderation_state_view')
              AND (has_function_privilege('authenticated', p.oid, 'EXECUTE') OR has_function_privilege('anon', p.oid, 'EXECUTE'))), 0,
   'internal moderation helpers are not executable by clients');
-SELECT is((SELECT count(*)::int FROM pg_policy WHERE polname = 'moderation_read_guard' AND NOT polpermissive AND polcmd = 'r'), 19,
-  '19 restrictive moderation read guards');
+SELECT is((SELECT count(*)::int FROM pg_policy WHERE polname = 'moderation_read_guard' AND NOT polpermissive AND polcmd = 'r'), 20,
+  '20 restrictive moderation read guards (20261228120000 adds collection_item_memberships)');
 SELECT is((SELECT count(*)::int FROM pg_policies WHERE policyname = 'moderation_read_guard'
              AND qual !~ 'moderated_(ids_for_caller|folder_tree_for_caller)\(' ), 0,
   'every read guard uses a per-query restriction set');
