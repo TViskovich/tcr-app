@@ -9,6 +9,7 @@ import {
   type NativeSyntheticEvent,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -46,6 +47,7 @@ import { FolderEditModal } from '@/components/collection/folder-edit-modal';
 import { AddExistingItemsModal } from '@/components/collection/add-existing-items-modal';
 import { AddToCollectionsModal } from '@/components/item-detail/add-to-collections-modal';
 import { MoveItemModal } from '@/components/item-detail/move-item-modal';
+import { AnchoredMenu, menuStyles, useAnchoredMenu } from '@/components/profile-v2/profile-v2-anchored-menu';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { CollectorTagSheet } from '@/components/tagging/collector-tag-sheet';
 import { useReportFlow } from '@/components/moderation/report-sheet';
@@ -94,6 +96,18 @@ import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages, prepareFolderShareImage } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
 import { fetchPlacementCounts, removeItemsFromCollection } from '@/lib/collection-memberships';
+import {
+  availableFacets,
+  COLLECTION_DISPLAY_OPTIONS,
+  displayModeLabel,
+  filterItemsByFacet,
+  ITEM_FACET_LABELS,
+  sortItemsForDisplay,
+  type CollectionDisplayMode,
+  type ItemFacet,
+} from '@/lib/collection-display';
+import { fetchItemFacets, fetchItemViewCounts } from '@/lib/collection-item-facets';
+import { VIEW_TRACKING_SINCE } from '@/lib/item-views';
 import { itemsOnlyInOneCollection } from '@/lib/collection-membership-rules';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
@@ -187,7 +201,6 @@ type FolderGridRow =
   // under the sticky panel — a normal scrolling row (never part of the
   // pinned panel, which stays compact), only present when the folder has
   // any metadata and only in the plain grid/empty views.
-  | { kind: 'about' }
   | { kind: 'row'; entries: CollectionGridEntry[]; isLast: boolean }
   | { kind: 'empty' }
   | { kind: 'reorderHint' }
@@ -291,6 +304,24 @@ export default function CollectionFolderScreen() {
   // see loadFolder below. Only a real request failure sets this.
   const [folderError, setFolderError] = useState<string | null>(null);
   const [ownerProfile, setOwnerProfile] = useState<OwnerProfile | null>(null);
+  // Your own username/avatar for the navigation header on your own
+  // collection (ownerProfile above is only loaded for someone else's).
+  const [ownHeaderProfile, setOwnHeaderProfile] = useState<OwnerProfile | null>(null);
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+    supabase
+      .from('profiles')
+      .select('username, display_name, avatar_url')
+      .eq('id', currentUserId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled && data) setOwnHeaderProfile(data as OwnerProfile);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
   const [editVisible, setEditVisible] = useState(false);
   // Add Folder / Add Item chooser (same CollectionAddMenu the root
   // Collections screen uses) and the folder-creation sheet it can open —
@@ -818,6 +849,10 @@ export default function CollectionFolderScreen() {
     }
     setReorderDraft(cardItems.map((item) => item.id));
     setReorderSaveFailed(false);
+    // Reordering arranges the saved (Feature) order, so show that order,
+    // unfiltered, once it's done.
+    setDisplayMode('feature');
+    setSelectedFacet(null);
     setReorderMode(true);
   }
 
@@ -886,15 +921,18 @@ export default function CollectionFolderScreen() {
   // Optional Collection/Gallery metadata (lib/folder-metadata.ts) — read
   // straight off the folder row this screen already loads (select('*')),
   // so no extra query. Only populated parts render; a folder with none
-  // shows no 'about' row at all.
+  // shows neither line.
   const folderDescription = folder?.description?.trim() || null;
   const folderMetaLine = folder ? folderMetadataLine(folder) : null;
-  const hasFolderAbout = !!(folderDescription || folderMetaLine);
   // Long descriptions start clamped; tracked per folder id so a new folder
   // (same screen instance, new route id) never opens pre-expanded.
   const [expandedDescriptionFor, setExpandedDescriptionFor] = useState<string | null>(null);
   const descriptionExpanded = !!folder && expandedDescriptionFor === folder.id;
-  const descriptionClampable = !!folderDescription && (folderDescription.length > 160 || folderDescription.split('\n').length > 3);
+  // Over the square cover the description gets two lines; a longer one
+  // offers Show more, which moves the full text into a block just below
+  // the image (a 500-character description can't fit over the cover on a
+  // small iPhone).
+  const descriptionClampable = !!folderDescription && (folderDescription.length > 90 || folderDescription.split('\n').length > 2);
   const cardThumbWidth =
     (windowWidth - GRID_PAGE_PADDING * 2 - GRID_GAP * (CARD_NUM_COLUMNS - 1)) / CARD_NUM_COLUMNS;
 
@@ -1218,8 +1256,105 @@ export default function CollectionFolderScreen() {
   const handleGridEndReached = search.trim() ? loadMoreSearchMatches : undefined;
 
   const isCardMode = !!activePlayer;
+  const headerUser = isOwner ? ownHeaderProfile : ownerProfile;
   const screenTitle = isCardMode ? (activePlayer === NO_PLAYER_KEY ? 'Other' : activePlayer!) : folderTitle;
   const visibleCount = isCardMode ? cardItems.length : items.length;
+
+  // ── Display dropdown + metadata filters (default view only) ───────────
+  // Feature = the owner's saved order (each item's sort_order is its
+  // position in THIS collection, linked items included); Collections = the
+  // nested collections; A-Z / Most Viewed re-sort a copy, never the saved
+  // order. Filters come from structured item fields (lib/collection-
+  // display.ts) and only list categories that match something here.
+  const [displayMode, setDisplayMode] = useState<CollectionDisplayMode>('feature');
+  const [selectedFacet, setSelectedFacet] = useState<ItemFacet | null>(null);
+  const [facetsByItem, setFacetsByItem] = useState<Map<string, Set<ItemFacet>>>(() => new Map());
+  const [viewCounts, setViewCounts] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    counts: Map<string, number>;
+  }>(() => ({ status: 'idle', counts: new Map() }));
+  const [viewCountsAttempt, setViewCountsAttempt] = useState(0);
+  // A new route id on the same screen instance starts over (adjusted during
+  // render, so no frame shows the previous collection's mode or filters).
+  const [displayStateFor, setDisplayStateFor] = useState(folderId);
+  if (displayStateFor !== folderId) {
+    setDisplayStateFor(folderId);
+    setDisplayMode('feature');
+    setSelectedFacet(null);
+    setFacetsByItem(new Map());
+    setViewCounts({ status: 'idle', counts: new Map() });
+  }
+
+  // Re-read whenever the item list is reloaded (focus, edits), so a changed
+  // grade or edition shows up. Sports cards need no request at all.
+  useEffect(() => {
+    if (isCardMode || items.length === 0) return;
+    let cancelled = false;
+    fetchItemFacets(items).then(
+      (map) => {
+        if (!cancelled) setFacetsByItem(map);
+      },
+      (e) => {
+        // No filters rather than wrong ones.
+        if (cancelled) return;
+        console.warn('[CollectionFolderScreen] item filters unavailable:', e instanceof Error ? e.message : e);
+        setFacetsByItem(new Map());
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [isCardMode, items]);
+
+  // Recorded view totals, read only while Most Viewed is chosen (reading
+  // never records a view).
+  const wantViewCounts = !isCardMode && displayMode === 'most_viewed';
+  useEffect(() => {
+    if (!wantViewCounts || items.length === 0) return;
+    let cancelled = false;
+    fetchItemViewCounts(items.map((i) => i.id)).then(
+      (counts) => {
+        if (!cancelled) setViewCounts({ status: 'ready', counts });
+      },
+      () => {
+        if (!cancelled) setViewCounts((prev) => ({ status: 'error', counts: prev.counts }));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [wantViewCounts, items, viewCountsAttempt]);
+
+  function selectDisplayMode(mode: CollectionDisplayMode) {
+    if (mode === 'most_viewed' && displayMode !== 'most_viewed') {
+      setViewCounts((prev) => ({ status: 'loading', counts: prev.counts }));
+    }
+    setDisplayMode(mode);
+  }
+
+  function retryViewCounts() {
+    setViewCounts((prev) => ({ status: 'loading', counts: prev.counts }));
+    setViewCountsAttempt((n) => n + 1);
+  }
+
+  const facetList = useMemo(
+    () => (isCardMode ? [] : availableFacets(items.map((i) => i.id), facetsByItem)),
+    [isCardMode, items, facetsByItem],
+  );
+  // A filter whose last matching item went away simply clears.
+  const activeFacet = selectedFacet && facetList.includes(selectedFacet) ? selectedFacet : null;
+  // Item filters never appear to apply to nested collections.
+  const showFacetRow = !isCardMode && displayMode !== 'collections' && facetList.length > 0;
+  const displayItems = useMemo(
+    () =>
+      sortItemsForDisplay(
+        filterItemsByFacet(filteredCardItems, displayMode === 'collections' ? null : activeFacet, facetsByItem),
+        displayMode,
+        viewCounts.counts,
+      ),
+    [filteredCardItems, displayMode, activeFacet, facetsByItem, viewCounts.counts],
+  );
+  const displayMenu = useAnchoredMenu();
 
   // Final defensive guard against the one-render-frame gap between
   // heroItems shrinking (on refetch, e.g. after a deletion elsewhere) and
@@ -1594,12 +1729,24 @@ export default function CollectionFolderScreen() {
     if (isCardMode) {
       return filteredCardItems.map((item) => ({ kind: 'item' as const, item }));
     }
-    const combined: CollectionGridEntry[] = [
-      ...childFolders.map((folder) => ({ kind: 'folder' as const, folder })),
-      ...filteredCardItems.map((item) => ({ kind: 'item' as const, item })),
-    ];
-    return combined.sort(compareGridEntriesByRecency);
-  }, [isCardMode, childFolders, filteredCardItems]);
+    // Collections: the nested collections alone, in the owner's sibling order.
+    if (displayMode === 'collections') {
+      return childFolders
+        .map((folder) => ({ kind: 'folder' as const, folder }))
+        .sort(compareGridEntriesByRecency);
+    }
+    // Feature with no filter: the grid exactly as before (items in saved
+    // order, nested collections interleaved).
+    if (displayMode === 'feature' && !activeFacet) {
+      const combined: CollectionGridEntry[] = [
+        ...childFolders.map((folder) => ({ kind: 'folder' as const, folder })),
+        ...filteredCardItems.map((item) => ({ kind: 'item' as const, item })),
+      ];
+      return combined.sort(compareGridEntriesByRecency);
+    }
+    // A filter, A-Z or Most Viewed: items only.
+    return displayItems.map((item) => ({ kind: 'item' as const, item }));
+  }, [isCardMode, childFolders, filteredCardItems, displayMode, activeFacet, displayItems]);
 
   // Default (non-card-mode) grid only — see FolderGridRow's own comment.
   // Chunked once here (not inside renderItem) so identical chunking logic
@@ -1686,14 +1833,12 @@ export default function CollectionFolderScreen() {
     if (reorderMode && cardItems.length > 0) {
       return [{ kind: 'sticky' }, { kind: 'reorderHint' }, { kind: 'reorderGrid' }];
     }
-    const about: FolderGridRow[] = hasFolderAbout && !searchLayout ? [{ kind: 'about' }] : [];
-    if (gridRows.length === 0) return [{ kind: 'sticky' }, ...about, { kind: 'empty' }];
+    if (gridRows.length === 0) return [{ kind: 'sticky' }, { kind: 'empty' }];
     return [
       { kind: 'sticky' },
-      ...about,
       ...gridRows.map((entries, index) => ({ kind: 'row' as const, entries, isLast: index === gridRows.length - 1 })),
     ];
-  }, [gridRows, reorderMode, moveListMode, filteredCardItems, cardItems, hasFolderAbout, searchLayout]);
+  }, [gridRows, reorderMode, moveListMode, filteredCardItems, cardItems]);
 
   // ── Loading / not-found / private states ────────────────────────
   // Only relevant now that non-owner traffic (public profiles, Saved,
@@ -1791,13 +1936,13 @@ export default function CollectionFolderScreen() {
   function renderFolderListHeader() {
     return (
       <>
-        {/* Folder cover/hero banner — purely a display surface, no editing
-            controls here for anyone, owner included (per the design: cover
-            changes go through Edit Folder → Change Cover, never a
-            tap-to-edit overlay on the banner itself). Renders nothing at
-            all (not even an empty placeholder) for a folder that has never
-            had a cover set, so every existing folder's layout is unchanged
-            until its owner opts in. */}
+        {/* Square cover with the collection's title, description, counts
+            and Like/Comment/Share over its lower part — purely a display
+            surface (cover changes go through Edit Folder → Change Cover).
+            A collection with no cover gets the same details as a plain
+            block instead, with no empty image space. Hidden while
+            searching (the search field takes over the top). */}
+        {!searchLayout && !showCoverHero && <View style={styles.folderInfoPlain}>{renderFolderInfo(false)}</View>}
         {showCoverHero && !searchLayout && (
           <View style={styles.coverHero}>
             {/* Waits for the folder row (a fast plain read, started at mount
@@ -1849,8 +1994,115 @@ export default function CollectionFolderScreen() {
                 }
               />
             )}
+            {/* Bottom-up shade so white text reads on light and dark covers. */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.45)', 'rgba(0,0,0,0.85)']}
+              locations={[0, 0.45, 1]}
+              style={styles.coverHeroShade}
+            />
+            <View style={styles.coverHeroOverlay}>{renderFolderInfo(true)}</View>
           </View>
         )}
+        {/* Show more on a long description: the full text, below the cover. */}
+        {showCoverHero && !searchLayout && descriptionExpanded && folderDescription && (
+          <Pressable
+            style={styles.folderDescriptionFull}
+            onPress={() => setExpandedDescriptionFor(null)}
+            accessibilityRole="button"
+            accessibilityHint="Shows less">
+            <Text style={styles.folderDescription}>{folderDescription}</Text>
+            <Text style={styles.folderDescriptionToggle}>Show less</Text>
+          </Pressable>
+        )}
+      </>
+    );
+  }
+
+  // The collection's title, description, year/type/genre line, counts and
+  // Like/Comment/Share (+ Tag). `onCover`: laid over the square cover (white
+  // text, shade behind it, description clamped to two lines — Show more
+  // opens the full text below the cover); otherwise a plain block for a
+  // collection without a cover.
+  function renderFolderInfo(onCover: boolean) {
+    const clampDescription = descriptionClampable && !(onCover ? false : descriptionExpanded);
+    const showDescriptionHere = !!folderDescription && !(onCover && descriptionExpanded);
+    return (
+      <>
+        <Text
+          style={[styles.folderInfoTitle, onCover && styles.onCoverText]}
+          numberOfLines={2}
+          accessibilityRole="header">
+          {screenTitle}
+        </Text>
+        {showDescriptionHere && (
+          <Pressable
+            disabled={!descriptionClampable}
+            onPress={() => setExpandedDescriptionFor(descriptionExpanded ? null : (folder?.id ?? null))}
+            accessibilityRole={descriptionClampable ? 'button' : 'text'}
+            accessibilityHint={
+              descriptionClampable ? (descriptionExpanded ? 'Shows less' : 'Shows the full description') : undefined
+            }>
+            <Text
+              style={[styles.heroDescription, onCover && styles.onCoverText]}
+              numberOfLines={clampDescription ? 2 : undefined}>
+              {folderDescription}
+            </Text>
+            {descriptionClampable && (
+              <Text style={[styles.folderDescriptionToggle, onCover && styles.onCoverToggle]}>
+                {descriptionExpanded && !onCover ? 'Show less' : 'Show more'}
+              </Text>
+            )}
+          </Pressable>
+        )}
+        {folderMetaLine && (
+          <Text style={[styles.folderMetaLine, onCover && styles.onCoverSecondary]} numberOfLines={1}>
+            {folderMetaLine}
+          </Text>
+        )}
+        {/* "N items | M collections": items include every nested gallery,
+            collections are direct children (useFolderTally). Only the RPC's
+            complete answer — an empty slot while loading, a plain note if
+            it failed. */}
+        <View style={styles.heroMetaActionsRow}>
+          {showInitialLoading || tallyStatus === 'loading' ? (
+            <View />
+          ) : tally ? (
+            <Text style={[styles.itemCountLabel, onCover && styles.onCoverSecondary]}>
+              {tally.totalItems} {tally.totalItems === 1 ? 'item' : 'items'} |{' '}
+              {tally.childCollections} {tally.childCollections === 1 ? 'collection' : 'collections'}
+            </Text>
+          ) : (
+            <Text style={[styles.itemCountLabel, onCover && styles.onCoverSecondary]}>Collection count unavailable</Text>
+          )}
+
+          <View style={styles.galleryActionsGroup}>
+            <Pressable onPress={() => setCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Collection comments">
+              <IconSymbol name="message" size={20} color={PV2.textPrimary} />
+            </Pressable>
+            <Pressable
+              onPress={toggleFolderLike}
+              disabled={folderLikeInFlight}
+              hitSlop={10}
+              style={styles.likeBtn}
+              accessibilityRole="button"
+              accessibilityLabel={liked ? 'Unlike collection' : 'Like collection'}
+              accessibilityState={{ selected: liked }}>
+              <IconSymbol
+                name={liked ? 'heart.fill' : 'heart'}
+                size={20}
+                color={liked ? PV2.accent : PV2.textPrimary}
+              />
+              <Text style={[styles.likeCount, onCover && styles.onCoverSecondary, liked && styles.likeCountActive]}>
+                {likeCount}
+              </Text>
+            </Pressable>
+            <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Share collection">
+              <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
+            </Pressable>
+            {renderTagButton()}
+          </View>
+        </View>
       </>
     );
   }
@@ -1884,121 +2136,111 @@ export default function CollectionFolderScreen() {
         </View>
       );
     }
+    // Reorder / move-list modes work on the saved order — no controls.
+    if (reorderMode || moveListMode) return <View style={styles.folderStickyBarEmpty} />;
+    // Nothing to arrange yet (no items, no nested collections).
+    if (items.length === 0 && childFolders.length === 0) return <View style={styles.folderStickyBarEmpty} />;
+    // Disabled while selecting, so a selection never includes items a
+    // filter has just hidden.
+    const controlsDisabled = selectMode;
     return (
       <View style={styles.folderStickyBar}>
-        {/* Compact identity row — non-owner viewing someone else's folder
-            only (public profiles, Saved). Sits above the title row now, per
-            the reorganized header order; a single content-sized press
-            target (not the full row width) opens that user's profile. */}
-        {!isOwner && ownerProfile && (
-          <View style={styles.compactUserRow}>
-            <Pressable
-              style={styles.compactUserPress}
-              hitSlop={8}
-              onPress={() =>
-                router.push({ pathname: '/user/[username]', params: { username: ownerProfile.username } })
-              }>
-              <View style={styles.compactAvatar}>
-                {ownerProfile.avatar_url ? (
-                  <Image
-                    source={{ uri: ownerProfile.avatar_url }}
-                    style={StyleSheet.absoluteFill}
-                    contentFit="cover"
-                    transition={200}
-                  />
-                ) : (
-                  <View style={[StyleSheet.absoluteFill, styles.compactAvatarPlaceholder]}>
-                    <Text style={styles.compactAvatarInitial}>
-                      {(ownerProfile.display_name || ownerProfile.username).charAt(0).toUpperCase()}
-                    </Text>
-                  </View>
-                )}
-              </View>
-              <Text style={styles.compactUsername} numberOfLines={1}>
-                @{ownerProfile.username}
-              </Text>
-            </Pressable>
-          </View>
-        )}
-
-        <View style={styles.titleRow}>
-          <Text style={styles.title} numberOfLines={1}>
-            {screenTitle}
-          </Text>
-        </View>
-
-        {/* Tally (left) + Comment/Like/Share (right) now share one row
-            — was a stacked item-count line above a separate full-width
-            actions row. "N items | M collections": items include every
-            nested gallery, collections are direct children (useFolderTally).
-            Only ever the RPC's complete answer — never a direct-only count
-            standing in for it: while loading, an empty View holds the slot
-            (no "0 items" flash); if the latest request failed, a plain
-            "Collection count unavailable" replaces it (no stale numbers).
-            The empty View still holds its slot so
-            justifyContent: 'space-between' keeps the action group pinned
-            right even then, rather than it re-centering/left-aligning with
-            no sibling. Tag (renderTagButton) sits last: save for
-            signed-in non-owners of a public collection. */}
-        <View style={styles.metaActionsRow}>
-          {showInitialLoading || tallyStatus === 'loading' ? (
-            <View />
-          ) : tally ? (
-            <Text style={styles.itemCountLabel}>
-              {tally.totalItems} {tally.totalItems === 1 ? 'item' : 'items'} |{' '}
-              {tally.childCollections} {tally.childCollections === 1 ? 'collection' : 'collections'}
-            </Text>
+        <View style={[styles.displayControlsRow, controlsDisabled && styles.displayControlsDisabled]}>
+          {showFacetRow ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.facetScroll}
+              contentContainerStyle={styles.facetRow}
+              accessibilityRole="tablist">
+              {[null, ...facetList].map((facet) => {
+                const selected = facet === activeFacet;
+                const label = facet ? ITEM_FACET_LABELS[facet] : 'All';
+                return (
+                  <Pressable
+                    key={facet ?? 'all'}
+                    // Tapping the selected filter again clears it.
+                    onPress={() => setSelectedFacet(facet === activeFacet ? null : facet)}
+                    disabled={controlsDisabled}
+                    style={[styles.facetPill, selected && styles.facetPillSelected]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected, disabled: controlsDisabled }}
+                    accessibilityLabel={facet ? `Filter: ${label}` : 'Show all items'}
+                    testID={`collection-filter-${facet ?? 'all'}`}>
+                    <Text style={[styles.facetPillText, selected && styles.facetPillTextSelected]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           ) : (
-            <Text style={styles.itemCountLabel}>Collection count unavailable</Text>
+            <View style={styles.facetScroll} />
           )}
-
-          <View style={styles.galleryActionsGroup}>
-            <Pressable onPress={() => setCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Collection comments">
-              <IconSymbol name="message" size={20} color={PV2.textPrimary} />
-            </Pressable>
-            <Pressable onPress={toggleFolderLike} disabled={folderLikeInFlight} hitSlop={10} style={styles.likeBtn}>
-              <IconSymbol
-                name={liked ? 'heart.fill' : 'heart'}
-                size={20}
-                color={liked ? PV2.accent : PV2.textPrimary}
-              />
-              <Text style={[styles.likeCount, liked && styles.likeCountActive]}>{likeCount}</Text>
-            </Pressable>
-            <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn}>
-              <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
-            </Pressable>
-            {renderTagButton()}
-          </View>
-        </View>
-      </View>
-    );
-  }
-
-  // Description (clamped to 3 lines when long, tap to expand/collapse) and
-  // the populated parts of "Year · Type · Genre" — see FolderGridRow's
-  // 'about' comment. Never renders empty labels or placeholders.
-  function renderFolderAbout() {
-    return (
-      <View style={styles.folderAbout}>
-        {folderDescription && (
           <Pressable
-            disabled={!descriptionClampable}
-            onPress={() => setExpandedDescriptionFor(descriptionExpanded ? null : (folder?.id ?? null))}
-            accessibilityRole={descriptionClampable ? 'button' : 'text'}
-            accessibilityHint={descriptionClampable ? (descriptionExpanded ? 'Shows less' : 'Shows the full description') : undefined}>
-            <Text style={styles.folderDescription} numberOfLines={descriptionClampable && !descriptionExpanded ? 3 : undefined}>
-              {folderDescription}
-            </Text>
-            {descriptionClampable && (
-              <Text style={styles.folderDescriptionToggle}>{descriptionExpanded ? 'Show less' : 'Show more'}</Text>
-            )}
+            ref={displayMenu.triggerRef}
+            onPress={displayMenu.openMenu}
+            disabled={controlsDisabled}
+            hitSlop={8}
+            style={styles.displayTrigger}
+            accessibilityRole="button"
+            accessibilityLabel={`Display: ${displayModeLabel(displayMode)}`}
+            accessibilityHint="Changes how this collection is shown"
+            testID="collection-display-trigger">
+            <Text style={styles.displayTriggerText}>{displayModeLabel(displayMode)}</Text>
+            <IconSymbol name="chevron.down" size={12} color={PV2.textSecondary} />
           </Pressable>
+        </View>
+        {displayMode === 'most_viewed' && !isCardMode && (
+          <View style={styles.displayNoteRow}>
+            {viewCounts.status === 'error' ? (
+              <>
+                <Text style={styles.displayNoteText} numberOfLines={1}>
+                  Couldn’t load view counts — showing Feature order.
+                </Text>
+                <Pressable onPress={retryViewCounts} hitSlop={8} accessibilityRole="button">
+                  <Text style={styles.displayNoteAction}>Retry</Text>
+                </Pressable>
+              </>
+            ) : (
+              <Text style={styles.displayNoteText} numberOfLines={1}>
+                {viewCounts.status === 'ready'
+                  ? `Views by other collectors since ${VIEW_TRACKING_SINCE}.`
+                  : 'Loading view counts…'}
+              </Text>
+            )}
+          </View>
         )}
-        {folderMetaLine && (
-          <Text style={styles.folderMetaLine} numberOfLines={1}>
-            {folderMetaLine}
-          </Text>
-        )}
+        <AnchoredMenu
+          visible={displayMenu.open}
+          anchor={displayMenu.anchor}
+          onRequestClose={displayMenu.closeMenu}
+          align="end">
+          {COLLECTION_DISPLAY_OPTIONS.map((option) => {
+            const selected = option.value === displayMode;
+            return (
+              <Pressable
+                key={option.value}
+                style={[menuStyles.item, styles.displayMenuItem]}
+                onPress={() => {
+                  displayMenu.closeMenu();
+                  selectDisplayMode(option.value);
+                }}
+                hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
+                accessibilityRole="menuitem"
+                accessibilityState={{ selected }}
+                testID={`collection-display-${option.value}`}>
+                <Text style={[menuStyles.itemLabel, styles.displayMenuLabel]} numberOfLines={1}>
+                  {option.label}
+                </Text>
+                {/* Always reserves the checkmark's width, so the menu is as
+                    wide as its longest label plus the mark whichever option
+                    is selected. */}
+                <View style={styles.displayMenuCheck}>
+                  {selected && <IconSymbol name="checkmark" size={14} color={PV2.textPrimary} />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </AnchoredMenu>
       </View>
     );
   }
@@ -2256,7 +2498,19 @@ export default function CollectionFolderScreen() {
   // While the metadata search is still answering, "No matches" would be
   // premature — say it's searching instead.
   const emptyStateContent =
-    search.trim() && cardItems.length > 0 ? (
+    !isCardMode && displayMode === 'collections' ? (
+      <View style={styles.emptyWrap}>
+        <Text style={styles.emptyTitle}>No collections inside</Text>
+        <Text style={styles.emptyBody}>
+          {isOwner ? 'Collections you add inside this one appear here.' : 'This collection has no collections inside it.'}
+        </Text>
+        {isOwner && (
+          <Pressable style={styles.emptyButton} onPress={() => setShowCreateFolderModal(true)}>
+            <Text style={styles.emptyButtonText}>Add Collection</Text>
+          </Pressable>
+        )}
+      </View>
+    ) : search.trim() && cardItems.length > 0 ? (
       searchPending ? (
         <View style={styles.emptyWrap}>
           <Text style={styles.emptyBody}>Searching…</Text>
@@ -2441,6 +2695,43 @@ export default function CollectionFolderScreen() {
                 <BackButton fallbackHref="/collection" />
               )}
 
+              {/* The collection owner's @username, centred in the navigation
+                  bar (browse mode only). Opens their profile for anyone but
+                  the owner. */}
+              {!reorderMode && !moveListMode && !selectMode && headerUser && (
+                <View style={styles.headerUserWrap} pointerEvents="box-none">
+                  <Pressable
+                    style={styles.headerUserPress}
+                    disabled={isOwner}
+                    hitSlop={8}
+                    onPress={() =>
+                      router.push({ pathname: '/user/[username]', params: { username: headerUser.username } })
+                    }
+                    accessibilityRole={isOwner ? 'text' : 'link'}
+                    accessibilityLabel={isOwner ? `@${headerUser.username}` : `Open @${headerUser.username}'s profile`}>
+                    <View style={styles.headerAvatar}>
+                      {headerUser.avatar_url ? (
+                        <Image
+                          source={{ uri: headerUser.avatar_url }}
+                          style={StyleSheet.absoluteFill}
+                          contentFit="cover"
+                          transition={200}
+                        />
+                      ) : (
+                        <View style={[StyleSheet.absoluteFill, styles.compactAvatarPlaceholder]}>
+                          <Text style={styles.headerAvatarInitial}>
+                            {(headerUser.display_name || headerUser.username).charAt(0).toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={styles.headerUsername} numberOfLines={1}>
+                      @{headerUser.username}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
               {reorderMode ? (
                 <View style={styles.reorderHeaderRight}>
                   <Text style={styles.selectCountText}>Reorder Items</Text>
@@ -2603,9 +2894,7 @@ export default function CollectionFolderScreen() {
               keyExtractor={(row, index) =>
                 row.kind === 'sticky'
                   ? 'sticky-header'
-                  : row.kind === 'about'
-                    ? 'folder-about'
-                    : row.kind === 'empty'
+                  : row.kind === 'empty'
                       ? 'empty-state'
                       : row.kind === 'reorderHint'
                         ? 'reorder-hint'
@@ -2677,7 +2966,6 @@ export default function CollectionFolderScreen() {
                     </View>
                   );
                 }
-                if (row.kind === 'about') return renderFolderAbout();
                 if (row.kind === 'empty') return emptyStateContent;
                 if (row.kind === 'reorderHint') {
                   return (
@@ -3275,7 +3563,190 @@ const styles = StyleSheet.create({
     borderRadius: FOLDER_COVER_RADIUS,
     overflow: 'hidden',
     backgroundColor: PV2.bg,
-    marginBottom: 8,
+  },
+  // Bottom-up shade behind the overlay — tall enough for a two-line title,
+  // two description lines, the meta line and the actions row.
+  coverHeroShade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '62%',
+  },
+  // The details laid over the cover's lower part, inset from both edges.
+  coverHeroOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+    gap: 4,
+  },
+  // A collection without a cover: the same details, no image space.
+  folderInfoPlain: {
+    paddingHorizontal: 14,
+    paddingTop: 4,
+    gap: 4,
+  },
+  folderInfoTitle: {
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '800',
+    color: PV2.textPrimary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  heroDescription: {
+    fontSize: 14,
+    lineHeight: 19,
+    color: PV2.textPrimary,
+  },
+  onCoverText: {
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  onCoverSecondary: {
+    color: 'rgba(255,255,255,0.85)',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  onCoverToggle: {
+    color: '#FFFFFF',
+    textDecorationLine: 'underline',
+  },
+  heroMetaActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  folderDescriptionFull: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 2,
+  },
+  folderStickyBarEmpty: {
+    height: 0,
+  },
+  // Filter bubbles (scrolling) + the display dropdown (fixed, right).
+  displayControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  displayControlsDisabled: {
+    opacity: 0.4,
+  },
+  facetScroll: {
+    flex: 1,
+  },
+  facetRow: {
+    paddingLeft: 12,
+    paddingRight: 8,
+    gap: 8,
+    alignItems: 'center',
+  },
+  facetPill: {
+    height: 32,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: PV2.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facetPillSelected: {
+    backgroundColor: PV2.textPrimary,
+    borderColor: PV2.textPrimary,
+  },
+  facetPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PV2.textPrimary,
+  },
+  facetPillTextSelected: {
+    color: PV2.bg,
+  },
+  displayTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 32,
+    paddingLeft: 10,
+    paddingRight: 12,
+  },
+  displayTriggerText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: PV2.textPrimary,
+  },
+  displayMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    minWidth: 168,
+  },
+  displayMenuLabel: {
+    flexShrink: 0,
+  },
+  displayMenuCheck: {
+    width: 14,
+    alignItems: 'center',
+  },
+  displayNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+  },
+  displayNoteText: {
+    flexShrink: 1,
+    fontSize: 12,
+    color: PV2.textSecondary,
+  },
+  displayNoteAction: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PV2.actionPrimary,
+  },
+  // Takes the space between Back and the actions and centres the username
+  // in it, so it never runs under either; a long username truncates.
+  headerUserWrap: {
+    flex: 1,
+    alignItems: 'center',
+    marginHorizontal: 8,
+  },
+  headerUserPress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: '100%',
+    height: 32,
+  },
+  headerAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    overflow: 'hidden',
+    backgroundColor: PV2.collectorPanelBg,
+  },
+  headerAvatarInitial: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: PV2.textPrimary,
+  },
+  headerUsername: {
+    flexShrink: 1,
+    fontSize: 15,
+    fontWeight: '700',
+    color: PV2.textPrimary,
   },
   searchBar: {
     marginHorizontal: 12,

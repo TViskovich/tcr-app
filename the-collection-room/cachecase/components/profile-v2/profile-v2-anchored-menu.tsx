@@ -111,6 +111,11 @@ type Props = {
   // menu may open ABOVE the trigger when there's more room there. Off by
   // default — every existing short menu renders exactly as before.
   scrollable?: boolean;
+  // 'end' lines the menu's right edge up with its trigger's (for a trigger
+  // near the right edge of the screen, e.g. a right-aligned sort dropdown),
+  // so it opens leftward instead of running off-screen. Default 'start'
+  // (left edges aligned) — every existing menu renders exactly as before.
+  align?: 'start' | 'end';
 };
 
 const SCREEN_MARGIN = 16;
@@ -119,6 +124,27 @@ const KEYBOARD_HIDE_TIMEOUT_MS = 500;
 const MENU_CHROME = 10;
 // Breathing room between a hosted menu and the header above the page.
 const HOSTED_TOP_MARGIN = 8;
+
+// Horizontal placement within a container `containerWidth` wide whose left
+// edge is at window x `originX`. 'end' sets `right` (the trigger's right
+// edge), kept at least SCREEN_MARGIN inside the safe area; either way the
+// menu is capped to the safe width, so it can never be wider than the screen.
+function horizontalPlacement(
+  anchor: AnchorRect,
+  align: 'start' | 'end',
+  windowWidth: number,
+  insets: EdgeInsets,
+  originX = 0,
+  containerWidth = windowWidth,
+): ViewStyle {
+  const maxWidth = Math.max(0, windowWidth - insets.left - insets.right - SCREEN_MARGIN * 2);
+  if (align === 'end') {
+    const rightInWindow = Math.max(windowWidth - (anchor.x + anchor.width), insets.right + SCREEN_MARGIN);
+    const right = rightInWindow - (windowWidth - (originX + containerWidth));
+    return { right, minWidth: Math.min(anchor.width, maxWidth), maxWidth };
+  }
+  return { left: anchor.x - originX, minWidth: anchor.width };
+}
 
 // The tallest a scrollable menu's list gets: just over half the safe-area
 // window, so the menu reads as a dropdown rather than a full-screen sheet
@@ -166,8 +192,8 @@ export function AnchoredMenu(props: Props) {
   return host ? <HostedAnchoredMenu {...props} host={host} /> : <ModalAnchoredMenu {...props} />;
 }
 
-function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollable = false }: Props) {
-  const { height: windowHeight } = useWindowDimensions();
+function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollable = false, align = 'start' }: Props) {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // The menu's own rendered height (0 until its first layout). The menu is
   // always shown at full height — never squeezed into the space left under
@@ -209,7 +235,7 @@ function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollab
               styles.menu,
               scrollable && styles.menuScrollable,
               position,
-              { left: anchor.x, minWidth: anchor.width },
+              horizontalPlacement(anchor, align, windowWidth, insets),
               // Hidden for the single frame before it is measured, so it
               // never flashes in the wrong place.
               menuHeight === 0 && styles.menuMeasuring,
@@ -246,6 +272,7 @@ type HostedEntry = {
   anchor: AnchorRect;
   children: ReactNode;
   scrollable: boolean;
+  align: 'start' | 'end';
   onRequestClose: () => void;
 };
 type HostSnapshot = { entries: [string, HostedEntry][]; layers: number };
@@ -282,6 +309,7 @@ function createMenuStore() {
           prev.anchor === entry.anchor &&
           prev.children === entry.children &&
           prev.scrollable === entry.scrollable &&
+          prev.align === entry.align &&
           prev.onRequestClose === entry.onRequestClose
         ) {
           return;
@@ -375,6 +403,7 @@ function HostedMenuLayer({ store }: { store: MenuStore }) {
   const { entries } = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const layerRef = useRef<View>(null);
   const [layerHeight, setLayerHeight] = useState(0);
+  const [layerWidth, setLayerWidth] = useState(0);
 
   useEffect(() => store.addLayer(), [store]);
 
@@ -384,11 +413,20 @@ function HostedMenuLayer({ store }: { store: MenuStore }) {
       style={styles.layer}
       pointerEvents="box-none"
       onLayout={(e) => {
-        const height = e.nativeEvent.layout.height;
+        const { height, width } = e.nativeEvent.layout;
         setLayerHeight((prev) => (prev === height ? prev : height));
+        setLayerWidth((prev) => (prev === width ? prev : width));
       }}>
       {entries.map(([id, entry]) => (
-        <HostedMenuBox key={id} id={id} entry={entry} layerRef={layerRef} layerHeight={layerHeight} store={store} />
+        <HostedMenuBox
+          key={id}
+          id={id}
+          entry={entry}
+          layerRef={layerRef}
+          layerHeight={layerHeight}
+          layerWidth={layerWidth}
+          store={store}
+        />
       ))}
     </View>
   );
@@ -401,7 +439,7 @@ function HostedMenuLayer({ store }: { store: MenuStore }) {
 // publish below changes the snapshot, and re-rendering on that would run the
 // publish again — an endless update loop.
 function HostedAnchoredMenu({ host, ...props }: Props & { host: MenuStore }) {
-  const { visible, anchor, onRequestClose, children, scrollable = false } = props;
+  const { visible, anchor, onRequestClose, children, scrollable = false, align = 'start' } = props;
   const hosted = useSyncExternalStore(host.subscribe, host.hasLayer);
   const id = useId();
   const open = hosted && visible && !!anchor;
@@ -410,7 +448,7 @@ function HostedAnchoredMenu({ host, ...props }: Props & { host: MenuStore }) {
   // (a no-op when nothing changed). Re-renders come from the owner only —
   // see the subscription comment above.
   useEffect(() => {
-    host.set(id, open && anchor ? { anchor, children, scrollable, onRequestClose } : null);
+    host.set(id, open && anchor ? { anchor, children, scrollable, align, onRequestClose } : null);
   });
   useEffect(() => () => host.set(id, null), [host, id]);
 
@@ -436,16 +474,18 @@ function HostedMenuBox({
   entry,
   layerRef,
   layerHeight,
+  layerWidth,
   store,
 }: {
   id: string;
   entry: HostedEntry;
   layerRef: RefObject<View | null>;
   layerHeight: number;
+  layerWidth: number;
   store: MenuStore;
 }) {
   const { anchor } = entry;
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [layerOrigin, setLayerOrigin] = useState<{ x: number; y: number } | null>(null);
   const [hostTop, setHostTop] = useState<number | null>(null);
@@ -488,7 +528,14 @@ function HostedMenuBox({
   const openAbove = ready && placement.side === 'above';
   const below = anchor.y + anchor.height + 6 - origin.y;
   const aboveTop = Math.max(0, anchor.y - 6 - menuHeight - origin.y);
-  const left = anchor.x - origin.x;
+  const horizontal = horizontalPlacement(
+    anchor,
+    entry.align,
+    windowWidth,
+    insets,
+    origin.x,
+    layerWidth > 0 ? layerWidth : windowWidth,
+  );
 
   return (
     <View
@@ -500,7 +547,8 @@ function HostedMenuBox({
       style={[
         styles.menu,
         entry.scrollable && styles.menuScrollable,
-        { top: openAbove ? aboveTop : below, left, minWidth: anchor.width },
+        { top: openAbove ? aboveTop : below },
+        horizontal,
         // Hidden until placed, so it never flashes in the wrong spot.
         !ready && styles.menuMeasuring,
       ]}>
