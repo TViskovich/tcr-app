@@ -26,6 +26,7 @@ import { DETAIL_IMAGE_TIER, type ImageTier } from '@/lib/image-tiers';
 import { itemImageCacheKey } from '@/lib/private-image-cache-key';
 import { navigateToProfile } from '@/lib/profile-navigation';
 import { AT_TOP_THRESHOLD, type ScrollToTopHandle } from '@/lib/scroll-to-top';
+import { requestDiscoverSection } from '@/lib/discover-section';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 import {
@@ -1061,7 +1062,7 @@ export function FollowingItemsFeed({
           <CacheCaseLogo variant="icon" size="lg" placement="emptyState" />
           <Text style={styles.emptyTitle}>Your Following feed is empty</Text>
           <Text style={styles.emptyBody}>Follow collectors to see their latest additions here.</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={() => router.push('/(tabs)/search')}>
+          <TouchableOpacity style={styles.retryButton} onPress={() => requestDiscoverSection('search')}>
             <Text style={styles.retryButtonText}>Find collectors</Text>
           </TouchableOpacity>
         </View>

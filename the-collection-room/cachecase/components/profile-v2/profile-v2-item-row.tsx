@@ -14,16 +14,19 @@ const THUMB_WIDTH = 54;
 const THUMB_HEIGHT = 72;
 
 export type ListableItem = CollectionItem & { primary_image_id: string | null };
+// All a row reads of its item — so a search result that isn't a full
+// CollectionItem (Discover's Search) can use the same row.
+type RowItem = Pick<ListableItem, 'title' | 'player'>;
 
 // What an item is called in a row: the player when there is one (sports
 // cards), else the title — the same lead the feed's item tiles use.
-export function itemName(item: ListableItem) {
+export function itemName(item: RowItem) {
   return item.player?.trim() || item.title?.trim() || 'Untitled';
 }
 
 // The item's title when the name above is the player — so a card reads as
 // "Player" with "2023 Topps Chrome" in its context line.
-export function secondaryTitle(item: ListableItem) {
+export function secondaryTitle(item: RowItem) {
   const title = item.title?.trim();
   return title && title !== itemName(item) ? title : null;
 }
@@ -43,7 +46,7 @@ export function ProfileV2ItemRow({
   highlighted = false,
   trailing = 'chevron',
 }: {
-  item: ListableItem;
+  item: RowItem;
   imageUri: string | undefined;
   imageCacheKey: string | undefined;
   // Extra context after the item's own title (where it lives, when it was
