@@ -25,7 +25,7 @@ export type TabPressDeps = {
   // Scroll-to-top / reselect requests (lib/scroll-to-top). requestScrollToTop
   // reports whether a mounted screen handled it.
   requestScrollToTop: (key: 'profile') => boolean;
-  requestTabReselect: (key: 'home') => void;
+  requestTabReselect: (key: 'home' | 'messages') => void;
   // Light impact feedback; the layout passes one on iOS only.
   haptic?: () => void;
 };
@@ -44,6 +44,7 @@ export type TabPressOutcome =
   | 'replaced_profile' // featured tab: reset to the owner's profile
   | 'navigated' // switched to another tab
   | 'reselected_home' // Home reselected on Home: scroll its feed to the top
+  | 'reselected_messages' // Messages reselected on the inbox: scroll it to the top
   | 'none'; // focused tab pressed again with nothing to do
 
 export function handleTabPress(deps: TabPressDeps, press: TabPress): TabPressOutcome {
@@ -69,6 +70,11 @@ export function handleTabPress(deps: TabPressDeps, press: TabPress): TabPressOut
   if (!fromDrag && route.name === 'index' && pathname === '/') {
     deps.requestTabReselect('home');
     return 'reselected_home';
+  }
+  // Same for the Messages tab's inbox (app/(tabs)/messages.tsx).
+  if (!fromDrag && route.name === 'messages' && pathname === '/messages') {
+    deps.requestTabReselect('messages');
+    return 'reselected_messages';
   }
   return 'none';
 }

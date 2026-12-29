@@ -6,6 +6,7 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { GLOBAL_TAB_HREF } from '@/lib/global-tab-navigation';
 import { useMessageBadgeCount } from '@/lib/message-badge-context';
@@ -20,17 +21,18 @@ import { TAB_BAR_HEIGHT, useTabVisibility } from '@/lib/tab-visibility-context';
 // as its own copy (same constants, same shell/glow styling) rather than
 // sharing code with the tabs-group version, so that working bar is left
 // untouched.
-// Discover (search) and Messages stay in TABS below (routes/navigation
-// untouched, still reachable) but are hidden from this bar for now — mirrors
-// HIDDEN_TABS in app/(tabs)/_layout.tsx. Remove an entry here to restore it.
-const HIDDEN_GLOBAL_TABS = new Set<GlobalTabName>(['search', 'messages']);
+// Same four buttons as app/(tabs)/_layout.tsx's bar: Home | CacheCase |
+// Messages | Dashboard. 'search' (the old standalone search route) stays
+// hidden — Home ('/') has Search as a section now.
+const HIDDEN_GLOBAL_TABS = new Set<GlobalTabName>(['search']);
 
 const BAR_HEIGHT = TAB_BAR_HEIGHT;
 // Matches app/(tabs)/_layout.tsx's own BAR_HORIZONTAL_INSET — see that
 // file's comment for the full rationale (was 22, then 56; narrowing/
 // widening the pill is also what sets the spacing between the 3 flex:1
 // tab items, since there's no other spacing mechanism between them).
-const BAR_HORIZONTAL_INSET = 42;
+// 32 with four buttons — kept identical to app/(tabs)/_layout.tsx's.
+const BAR_HORIZONTAL_INSET = 32;
 // Kept identical to app/(tabs)/_layout.tsx's own BAR_BOTTOM_GAP (trimmed
 // from 8 to 4 there, Profile default-load-fold pass) so this copy doesn't
 // drift out of sync and the pill sits at the same height on every screen.
@@ -59,15 +61,17 @@ type GlobalTabName = 'index' | 'profile' | 'search' | 'messages' | 'dashboard';
 const TABS: {
   name: GlobalTabName;
   route: '/' | '/profile' | '/search' | '/messages' | '/dashboard';
-  icon: 'house' | 'square.grid.2x2' | 'magnifyingglass' | 'message' | 'person';
+  // SF Symbol, or 'messages' for the outline SVG icon
+  // (components/navigation/nav-outline-icons.tsx).
+  icon: 'house' | 'square.grid.2x2' | 'magnifyingglass' | 'messages' | 'person';
   // Accessibility-only now — no longer rendered as visible text under the
   // icon (the bar is icon-only), read via accessibilityLabel below instead.
   label: string;
 }[] = [
-  { name: 'index', route: '/', icon: 'house', label: 'Feed' },
-  { name: 'search', route: '/search', icon: 'magnifyingglass', label: 'Discover' },
+  { name: 'index', route: '/', icon: 'house', label: 'Home' },
+  { name: 'search', route: '/search', icon: 'magnifyingglass', label: 'Search' },
   { name: 'profile', route: '/profile', icon: 'square.grid.2x2', label: 'CacheCase' },
-  { name: 'messages', route: '/messages', icon: 'message', label: 'Messages' },
+  { name: 'messages', route: '/messages', icon: 'messages', label: 'Messages' },
   { name: 'dashboard', route: '/dashboard', icon: 'person', label: 'Profile' },
 ];
 
@@ -162,8 +166,8 @@ export function GlobalFloatingTabBar() {
     if (tab) selectTab(tab);
   };
 
-  // Left-to-right names of the tabs actually rendered below (Feed,
-  // CacheCase, Profile today) — derived from the same TABS/
+  // Left-to-right names of the tabs actually rendered below (Home,
+  // CacheCase, Messages, Profile today) — derived from the same TABS/
   // HIDDEN_GLOBAL_TABS source of truth the render loop uses, so the drag
   // zones below can never disagree with what's actually on screen or
   // include a hidden tab.
@@ -234,15 +238,7 @@ export function GlobalFloatingTabBar() {
                   activeOpacity={0.7}
                   accessibilityRole="button"
                   accessibilityLabel={centered ? 'CacheCase' : tab.label}>
-                  <View
-                    style={[
-                      centered ? styles.centerTabContent : styles.tabContent,
-                      tab.name === 'search'
-                        ? { transform: [{ translateX: -6 }] }
-                        : tab.name === 'messages'
-                          ? { transform: [{ translateX: 8 }] }
-                          : null,
-                    ]}>
+                  <View style={centered ? styles.centerTabContent : styles.tabContent}>
                     <View style={centered ? styles.iconWrapCenter : styles.iconWrap}>
                       <View style={styles.iconLitWrap}>
                         {centered ? (
@@ -252,6 +248,8 @@ export function GlobalFloatingTabBar() {
                           // this bar would need to light it up for — so
                           // active is always false here.
                           <CacheCaseGridIcon active={false} />
+                        ) : tab.icon === 'messages' ? (
+                          <MessagesNavIcon color={INACTIVE_COLOR} size={ICON_SIZE} />
                         ) : (
                           <IconSymbol size={ICON_SIZE} name={tab.icon} color={INACTIVE_COLOR} />
                         )}

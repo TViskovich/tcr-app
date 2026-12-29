@@ -18,7 +18,7 @@ const { TabRouter } = require('expo-router/build/react-navigation/routers/TabRou
 const { navigate, goBack } = require('expo-router/build/react-navigation/routers/CommonActions');
 
 // The (tabs) navigator's routes, in declaration order (app/(tabs)/_layout.tsx).
-const routeNames = ['index', 'search', 'collection', 'messages', 'notifications', 'profile', 'dashboard'];
+const routeNames = ['index', 'search', 'collection', 'notifications', 'profile', 'messages', 'dashboard'];
 type Route = { key: string; name: string; params?: object };
 type TabState = { type: 'tab'; key: string; index: number; routes: Route[]; [k: string]: unknown };
 
@@ -156,6 +156,15 @@ test('Home reselected on Home scrolls the feed to the top; not from a drag, not 
   assert.ok(!t.log.some((l) => l.startsWith('navigateToTab')));
 });
 
+test('Messages reselected on the inbox scrolls it to the top; from another tab it navigates', () => {
+  const t = tabBar('profile');
+  assert.equal(t.press('messages', '/profile'), 'navigated');
+  assert.equal(t.focusedName(), 'messages');
+  assert.equal(t.press('messages', '/messages'), 'reselected_messages');
+  assert.ok(t.log.includes('reselect:messages'));
+  assert.equal(t.press('messages', '/messages', true), 'none'); // a drag starting over Messages
+});
+
 test('the featured (CacheCase) tab: scroll to top on the profile root, otherwise reset to the profile', () => {
   const t = tabBar('profile');
   assert.equal(t.press('profile', '/profile'), 'scrolled_to_top');
@@ -193,4 +202,8 @@ test('the tab bar uses the SDK 58 props and the shared handler, never `navigatio
   // A tap and the drag/scrub gesture share one handler.
   assert.match(src, /const onPress = \(\) => selectRoute\(route, featured, isFocused\);/);
   assert.match(src, /selectRoute\(route, featured, isFocused, true\);/);
+  // The four buttons, in order: Home | CacheCase | Messages | Dashboard.
+  assert.match(src, /const HIDDEN_TABS = new Set\(\['search', 'notifications', 'collection'\]\);/);
+  const order = ['name="index"', 'name="profile"', 'name="messages"', 'name="dashboard"'].map((n) => src.indexOf(n));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), 'Tabs.Screen order');
 });

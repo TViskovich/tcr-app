@@ -8,6 +8,7 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useUnreadCount } from '@/hooks/use-unread-count';
 import { useAuth } from '@/lib/auth';
@@ -18,17 +19,13 @@ import { handleTabPress, type TabPressRoute } from '@/lib/tab-bar-press';
 import { TAB_BAR_HEIGHT, useTabVisibility } from '@/lib/tab-visibility-context';
 
 // Routes that have href:null — don't render a visible tab button for these.
-// Discover (search) and Messages are routes/screens we intentionally keep
-// wired up (still reachable via router.push/navigate, badges etc. all still
-// work) but hide from the visible bottom nav for now — same pattern already
-// used for notifications below. Remove an entry here (and the matching
-// href:null on its Tabs.Screen) to restore it to the visible bar.
-// 'collection' joined this set when the CacheCase center button was
-// repointed at the owner profile instead of the Collection grid — the
-// route/screen itself (app/(tabs)/collection.tsx) is untouched and still
-// reachable via direct links elsewhere in the app, it's just no longer one
-// of the three primary bottom-nav destinations.
-const HIDDEN_TABS = new Set(['search', 'messages', 'notifications', 'collection']);
+// The bar is Home | CacheCase | Messages | Dashboard. 'index' is Home
+// (Feed | Search | Arrivals); 'search' (the old standalone search screen, now
+// a redirect into Discover's Search section) stays hidden, as do
+// notifications (reached from the bell) and 'collection' (the old Collection
+// grid — the route/screen itself, app/(tabs)/collection.tsx, is untouched
+// and still reachable via direct links elsewhere in the app).
+const HIDDEN_TABS = new Set(['search', 'notifications', 'collection']);
 
 // Still used by the 'collection' Tabs.Screen's own tabBarIcon — that
 // screen is hidden from the bar (see HIDDEN_TABS above) and not part of
@@ -40,7 +37,9 @@ const CacheCaseLogoNav = require('@/assets/icons/cachecase-wordmark-nav.png');
 // TAB_BAR_HEIGHT (lib/tab-visibility-context) — the single source of truth
 // screens also use to reserve enough bottom padding to clear it.
 const BAR_HEIGHT = TAB_BAR_HEIGHT;
-// Was 22, then 56 — with only 3 visible tabs now (down from 5 before the
+// 32 with four buttons (between the five-button 22 and three-button 42);
+// the history below is from the three-button bar. Was 22, then 56 — with
+// only 3 visible tabs now (down from 5 before the
 // label/route rework) and all of them flex:1 within tabBarContent (see
 // below), a wide inset pill left the outer two icons stretched out near
 // the screen edges, far from the center CacheCase icon. Since flex:1
@@ -55,7 +54,7 @@ const BAR_HEIGHT = TAB_BAR_HEIGHT;
 // near-edge-to-edge width. Each of the 3 equal-width tap zones still
 // comes out to roughly 97-115pt wide, nowhere near the ~44pt minimum
 // touch-target floor, with no risk of the zones overlapping each other.
-const BAR_HORIZONTAL_INSET = 42;
+const BAR_HORIZONTAL_INSET = 32;
 // Trimmed from 8 to 4 (Profile default-load-fold pass) — a few extra
 // points of safe room above insets.bottom (the home-indicator clearance,
 // untouched) that this pill didn't need, freed up so screens like Profile
@@ -266,8 +265,8 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab }: BottomTa
     selectRoute(route, featured, isFocused, true);
   };
 
-  // Left-to-right names of the tabs actually rendered below (Feed,
-  // CacheCase, Profile today) — derived from the same state.routes/
+  // Left-to-right names of the tabs actually rendered below (Home,
+  // CacheCase, Messages, Dashboard today) — derived from the same state.routes/
   // HIDDEN_TABS source of truth the render loop uses, so the drag zones
   // below can never disagree with what's actually on screen or include a
   // hidden tab. Recomputed each render (cheap: 6 routes), same as the
@@ -360,7 +359,6 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab }: BottomTa
                 badge={badge}
                 accessibilityLabel={options.tabBarAccessibilityLabel}
                 onPress={onPress}
-                offsetX={route.name === 'search' ? -6 : route.name === 'messages' ? 8 : undefined}
                 centered={featured}
               />
             );
@@ -406,14 +404,13 @@ export default function TabLayout() {
           },
         })}
         screenOptions={{ headerShown: false }}>
+        {/* Home — Feed | Search | Arrivals (app/(tabs)/index.tsx). */}
         <Tabs.Screen
           name="index"
           options={{
             title: 'Home',
-            // Explicit now that the visible "Feed" label under the icon is
-            // gone — without this, TouchableOpacity had nothing else to
-            // read for screen readers besides that text.
-            tabBarAccessibilityLabel: 'Feed',
+            // Explicit since the bar shows no text labels.
+            tabBarAccessibilityLabel: 'Home',
             tabBarIcon: ({ color }) => <IconSymbol size={ICON_SIZE} name="house" color={color} />,
           }}
         />
@@ -447,15 +444,6 @@ export default function TabLayout() {
             ),
           }}
         />
-        <Tabs.Screen
-          name="messages"
-          options={{
-            title: 'Messages',
-            href: null,
-            tabBarIcon: ({ color }) => <IconSymbol size={ICON_SIZE} name="message" color={color} />,
-            tabBarBadge: messageBadge,
-          }}
-        />
         <Tabs.Screen name="notifications" options={{ href: null }} />
         {/* CENTER/featured bar button — the owner's own collector profile
             (app/(tabs)/profile.tsx, unchanged/reused). Was the RIGHT
@@ -473,6 +461,20 @@ export default function TabLayout() {
             // applies (TabBarItem's iconLitWrap/iconLit below) still layers
             // on top of this unchanged.
             tabBarIcon: ({ focused }) => <CacheCaseGridIcon active={focused} />,
+          }}
+        />
+        {/* Messages — the existing DM inbox (app/(tabs)/messages.tsx), with
+            its unread badge. Declared after profile so the bar reads
+            Home | CacheCase | Messages | Dashboard. */}
+        <Tabs.Screen
+          name="messages"
+          options={{
+            title: 'Messages',
+            tabBarAccessibilityLabel: 'Messages',
+            tabBarIcon: ({ color }) => (
+              <MessagesNavIcon size={ICON_SIZE} color={typeof color === 'string' ? color : INACTIVE_COLOR} />
+            ),
+            tabBarBadge: messageBadge,
           }}
         />
         {/* RIGHT bar button — the collector's Dashboard

@@ -36,7 +36,7 @@ import { CacheCaseLogo } from '@/components/brand/cachecase-logo';
 import { CreateMenu } from '@/components/create/create-menu';
 import { FindUserDropdown } from '@/components/feed/find-user-dropdown';
 import { FollowingItemsFeed, prefetchFollowingFeed } from '@/components/feed/following-items-feed';
-import { MessagesInbox } from '@/components/messages/messages-inbox';
+import { DiscoverSearch } from '@/components/discover/discover-search';
 import { prefetchInbox } from '@/lib/dm-inbox';
 import { RepostMenu } from '@/components/feed/repost-menu';
 import {
@@ -53,6 +53,12 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useHomeTabActivity } from '@/hooks/use-home-tab-activity';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import type { HomeTabKey } from '@/lib/home-tab-activity';
+import {
+  clearPendingDiscoverSection,
+  type DiscoverSection,
+  initialDiscoverSection,
+  onDiscoverSectionRequest,
+} from '@/lib/discover-section';
 import { sortPostsByCreatedAtDesc, STACK_PAGE_SIZE, stackPageRange, stackWindowStartIso } from '@/lib/stack-feed-window';
 
 // Window, page size and chronology are shared with the Stack activity dot
@@ -95,21 +101,28 @@ async function queryFeed(currentUserId: string | undefined, page: number, signal
   return sortPostsByCreatedAtDesc(posts);
 }
 
-// Home's three tabs. The internal keys predate the current labels and are
-// kept as-is so every existing feedMode check keeps working: 'for-you' is
-// the Feed (social posts) tab, 'following' the Arrivals (recently added
-// items) grid, and 'messages' the DM inbox.
-type FeedMode = 'for-you' | 'following' | 'messages';
+// Discover's three sections (lib/discover-section.ts). The internal keys predate the current labels and
+// are kept as-is so every existing feedMode check keeps working: 'for-you'
+// is the Feed (social posts) tab, 'search' Search & Explore, and 'following'
+// the Arrivals (recently added items) grid. Messages has its own bottom tab
+// (app/(tabs)/messages.tsx) and is no longer a section here.
+type FeedMode = 'for-you' | 'search' | 'following';
 const HOME_TABS: { key: FeedMode; label: string }[] = [
   { key: 'for-you', label: 'Feed' },
+  { key: 'search', label: 'Search' },
   { key: 'following', label: 'Arrivals' },
-  { key: 'messages', label: 'Messages' },
 ];
+const SECTION_MODE: Record<DiscoverSection, FeedMode> = {
+  feed: 'for-you',
+  search: 'search',
+  arrivals: 'following',
+};
 // Which "new activity" dot (hooks/use-home-tab-activity.ts) each tab shows.
-const FEED_MODE_ACTIVITY: Record<FeedMode, HomeTabKey> = {
+// Search has none.
+const FEED_MODE_ACTIVITY: Record<FeedMode, HomeTabKey | null> = {
   'for-you': 'stack',
+  search: null,
   following: 'arrivals',
-  messages: 'messages',
 };
 // Left-to-right page order of the horizontal Home pager — same order as
 // the top tabs above.
@@ -152,16 +165,20 @@ export default function HomeScreen() {
   // closed). The menu acts on its ORIGINAL (a repost's repostOf).
   const [repostMenuFor, setRepostMenuFor] = useState<FeedPost | null>(null);
   const repostMenuOriginal = repostMenuFor ? (repostMenuFor.repostOf ?? repostMenuFor) : null;
-  const [feedMode, setFeedMode] = useState<FeedMode>('for-you');
+  // The section this screen opens on: Search, unless something asked for
+  // another one (lib/discover-section.ts).
+  const [initialMode] = useState<FeedMode>(() => SECTION_MODE[initialDiscoverSection()]);
+  const initialPage = HOME_TABS.findIndex((t) => t.key === initialMode);
+  const [feedMode, setFeedMode] = useState<FeedMode>(initialMode);
   const followingFeedRef = useRef<ScrollToTopHandle>(null);
-  const messagesInboxRef = useRef<ScrollToTopHandle>(null);
+  const discoverSearchRef = useRef<ScrollToTopHandle>(null);
 
   // Scrolls whichever section is on screen back to its top — never changes
   // the selected section. Pure scroll: no reload, no pull-to-refresh.
   const scrollActivePaneToTop = useCallback(() => {
     if (feedMode === 'for-you') listRef.current?.scrollToOffset({ offset: 0, animated: true });
     else if (feedMode === 'following') followingFeedRef.current?.scrollToTop();
-    else messagesInboxRef.current?.scrollToTop();
+    else discoverSearchRef.current?.scrollToTop();
   }, [feedMode]);
 
   // Tapping the Home icon while already on Home (app/(tabs)/_layout.tsx ->
@@ -196,27 +213,31 @@ export default function HomeScreen() {
     activeTab: FEED_MODE_ACTIVITY[feedMode],
     homeFocused,
   });
+  const hasActivity = (mode: FeedMode) => {
+    const key = FEED_MODE_ACTIVITY[mode];
+    return key ? tabActivity[key] : false;
+  };
 
-  // ── Horizontal section pager (Stack ⇄ Arrivals ⇄ Messages) ──
+  // ── Horizontal section pager (Feed ⇄ Search ⇄ Arrivals) ──
   // A native paging ScrollView, one screen-wide page per section. feedMode
   // is the SETTLED section: it changes on a tab tap or once a swipe comes
-  // to rest, and it is what gates Stack's focus reload, Messages' polling
-  // (via `active`) and the Home reselect above. highlightedMode is only the
+  // to rest, and it is what gates Stack's focus reload, Search's and
+  // Arrivals' `active`, and the Home reselect above. highlightedMode is only the
   // label tint, which follows the finger and flips at the halfway point.
   // The underline tracks the pager offset continuously on the UI thread.
   const { width: pageWidth } = useWindowDimensions();
   const pagerRef = useAnimatedRef<Animated.ScrollView>();
-  const pagerX = useSharedValue(0);
+  const pagerX = useSharedValue(initialPage * pageWidth);
   const userPaging = useSharedValue(false);
-  const highlightedPage = useSharedValue(0);
-  const [highlightedMode, setHighlightedMode] = useState<FeedMode>('for-you');
+  const highlightedPage = useSharedValue(initialPage);
+  const [highlightedMode, setHighlightedMode] = useState<FeedMode>(initialMode);
 
   // Sections mount the first time they are visited (tapped, or revealed by
   // a swipe) and then stay mounted, so each keeps its own vertical scroll
   // position and nothing refetches on the way back. Lazy so opening Home
-  // never starts Arrivals' or Messages' requests on its own.
-  const mountedMask = useSharedValue(1);
-  const [mountedPages, setMountedPages] = useState<ReadonlySet<FeedMode>>(() => new Set(['for-you']));
+  // never starts Search's or Arrivals' requests on its own.
+  const mountedMask = useSharedValue(1 << initialPage);
+  const [mountedPages, setMountedPages] = useState<ReadonlySet<FeedMode>>(() => new Set([initialMode]));
   const mountPageAt = useCallback(
     (index: number) => {
       const mode = HOME_PAGES[clampPage(index)];
@@ -264,6 +285,20 @@ export default function HomeScreen() {
     pendingTargetPage.set(index);
     pagerRef.current?.scrollTo({ x: targetX, animated: true });
   }
+
+  // Section requests (Arrivals' "Find collectors", the old /search route).
+  const selectFeedModeRef = useRef(selectFeedMode);
+  useEffect(() => {
+    selectFeedModeRef.current = selectFeedMode;
+  });
+  useEffect(() => {
+    // Opened on the requested section (initialMode) — that request is done.
+    clearPendingDiscoverSection();
+    return onDiscoverSectionRequest((section) => {
+      clearPendingDiscoverSection();
+      selectFeedModeRef.current(SECTION_MODE[section]);
+    });
+  }, []);
 
   const pagerScrollHandler = useAnimatedScrollHandler({
     onBeginDrag: () => {
@@ -328,8 +363,8 @@ export default function HomeScreen() {
   // width. Purely visual; feedMode/query behavior is untouched.
   const [tabLabelWidths, setTabLabelWidths] = useState<Record<FeedMode, number>>({
     'for-you': 0,
+    search: 0,
     following: 0,
-    messages: 0,
   });
   const underlineStops = HOME_TABS.every(({ key }) => tabFrames[key] && tabLabelWidths[key] > 0)
     ? HOME_TABS.map(({ key }) => {
@@ -549,6 +584,14 @@ export default function HomeScreen() {
     }, [loadFeed]),
   );
 
+  // Opened on Search or Arrivals (Discover), the feed's focus load above was
+  // skipped; the first time Feed itself settles, load it then.
+  useEffect(() => {
+    if (feedMode !== 'for-you' || !homeFocused) return;
+    if (loadedForUserRef.current === currentUserId || loadFeedControllerRef.current) return;
+    loadFeed();
+  }, [feedMode, homeFocused, currentUserId, loadFeed]);
+
   // Originals with a repost/undo request in flight — a double tap while
   // one is pending is ignored (the server is idempotent too: one repost per
   // user per original).
@@ -765,7 +808,7 @@ export default function HomeScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Stack / Arrivals / Messages — same feedMode state/query behavior
+      {/* Feed / Search / Arrivals — same feedMode state/query behavior
           as before, in the restrained underline treatment; tabBtn's flex: 1
           spaces the three evenly. Tapping pages the pager below; the single
           underline slides with it (underlineStyle). */}
@@ -782,7 +825,7 @@ export default function HomeScreen() {
               );
             }}
             accessibilityRole="button"
-            accessibilityLabel={tabActivity[FEED_MODE_ACTIVITY[key]] ? `${label}, new activity` : label}
+            accessibilityLabel={hasActivity(key) ? `${label}, new activity` : label}
             accessibilityState={{ selected: feedMode === key }}>
             {/* Shrink-wrapped to the label, so the dot (absolutely placed
                 beside it) never shifts the label off-center or changes the
@@ -802,22 +845,24 @@ export default function HomeScreen() {
               }}>
               {label}
             </Text>
-            {tabActivity[FEED_MODE_ACTIVITY[key]] && <View style={styles.tabActivityDot} pointerEvents="none" />}
+            {hasActivity(key) && <View style={styles.tabActivityDot} pointerEvents="none" />}
             </View>
           </TouchableOpacity>
         ))}
         <Animated.View style={[styles.tabUnderline, underlineStyle]} pointerEvents="none" />
       </View>
 
-      {/* Horizontal pager — one full-width page per section, Stack ⇄
-          Arrivals ⇄ Messages. Native iOS paging physics; vertical lists
+      {/* Horizontal pager — one full-width page per section, Feed ⇄
+          Search ⇄ Arrivals. Native iOS paging physics; vertical lists
           inside each page scroll independently (UIScrollView direction
-          locking). No bounce at the ends, so a left swipe on the last page
-          (Messages) is left to its rows' swipe-to-delete. Every visited
-          section stays mounted, so its scroll position survives both
-          swiping away and leaving Home for another tab. */}
+          locking). No bounce at the ends. Search's filter row is a plain
+          row (no horizontal scrolling of its own), so a horizontal swipe on
+          it still pages. Every visited section stays mounted, so its scroll
+          position survives both swiping away and leaving for another tab.
+          Opens on initialMode's page. */}
       <Animated.ScrollView
         ref={pagerRef}
+        contentOffset={{ x: initialPage * pageWidth, y: 0 }}
         style={styles.feedBody}
         horizontal
         pagingEnabled
@@ -936,6 +981,23 @@ export default function HomeScreen() {
 
       <View
         style={[styles.page, { width: pageWidth }]}
+        accessibilityElementsHidden={feedMode !== 'search'}
+        importantForAccessibility={feedMode !== 'search' ? 'no-hide-descendants' : 'auto'}>
+        {mountedPages.has('search') && (
+          // Search & Explore: collectors, collections and items, and an
+          // explore grid of public items while the field is empty.
+          <DiscoverSearch
+            ref={discoverSearchRef}
+            active={homeFocused && feedMode === 'search'}
+            currentUserId={currentUserId}
+            onScroll={navbarOnScroll}
+            scrollEventThrottle={scrollEventThrottle}
+          />
+        )}
+      </View>
+
+      <View
+        style={[styles.page, { width: pageWidth }]}
         accessibilityElementsHidden={feedMode !== 'following'}
         importantForAccessibility={feedMode !== 'following' ? 'no-hide-descendants' : 'auto'}>
         {mountedPages.has('following') && (
@@ -954,18 +1016,6 @@ export default function HomeScreen() {
         )}
       </View>
 
-      <View
-        style={[styles.page, { width: pageWidth }]}
-        accessibilityElementsHidden={feedMode !== 'messages'}
-        importantForAccessibility={feedMode !== 'messages' ? 'no-hide-descendants' : 'auto'}>
-        {mountedPages.has('messages') && (
-          // The same inbox the /(tabs)/messages route renders. Stays
-          // mounted once visited, but its focus-driven load and 5s polling
-          // run only while it is the settled section (`active`) — and, as
-          // before, stop when a conversation is pushed over Home.
-          <MessagesInbox ref={messagesInboxRef} embedded active={feedMode === 'messages'} />
-        )}
-      </View>
       </Animated.ScrollView>
 
       <RepostMenu

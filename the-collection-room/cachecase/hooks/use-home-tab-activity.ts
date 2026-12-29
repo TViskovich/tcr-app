@@ -40,7 +40,9 @@ export function useHomeTabActivity({
   homeFocused,
 }: {
   userId: string | undefined;
-  activeTab: HomeTabKey;
+  // null: the section on screen has no activity dot of its own (Discover's
+  // Search), so viewing it sees nothing.
+  activeTab: HomeTabKey | null;
   homeFocused: boolean;
 }): Record<HomeTabKey, boolean> {
   const latestUnreadAt = useLatestUnreadMessageAt();
@@ -95,7 +97,7 @@ export function useHomeTabActivity({
   const activeNewest =
     activeTab === 'messages' ? latestUnreadAt : activeTab === 'stack' ? newest?.stack : newest?.arrivals;
   useEffect(() => {
-    if (!userId || !homeFocused || !seen) return;
+    if (!userId || !homeFocused || !seen || !activeTab) return;
     markHomeTabSeen(userId, activeTab, activeNewest);
   }, [userId, homeFocused, activeTab, activeNewest, seen]);
 

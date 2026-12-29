@@ -74,7 +74,7 @@ test('ordering stays newest first by the post record\'s created_at, malformed la
 // ── Wiring: feed and activity dot share one duration ──────────────────────
 const feed = src('app/(tabs)/index.tsx');
 const activity = src('lib/home-tab-activity.ts');
-const queryFeed = feed.slice(feed.indexOf('async function queryFeed'), feed.indexOf('// Home\'s three tabs'));
+const queryFeed = feed.slice(feed.indexOf('async function queryFeed'), feed.indexOf('// Discover\'s three sections'));
 
 test('the Stack feed and the activity dot both filter by the shared window start', () => {
   assert.match(feed, /from '@\/lib\/stack-feed-window'/);

@@ -91,7 +91,9 @@ test('the Feed screen, tab order and incoming-link rewriting are unchanged', () 
   assert.doesNotMatch(src('app/(tabs)/index.tsx'), /default-landing|DEFAULT_LANDING/);
   const tabs = src('app/(tabs)/_layout.tsx');
   assert.doesNotMatch(tabs, /initialRouteName|default-landing/);
-  const order = ['name="index"', 'name="search"', 'name="collection"', 'name="messages"', 'name="notifications"', 'name="profile"', 'name="dashboard"']
+  // Messages follows profile so the bar reads Home | Discover | CacheCase |
+  // Messages | Profile; index is still the first route.
+  const order = ['name="index"', 'name="search"', 'name="collection"', 'name="notifications"', 'name="profile"', 'name="messages"', 'name="dashboard"']
     .map((n) => tabs.indexOf(n));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.doesNotMatch(src('app/+native-intent.tsx'), /default-landing|profile/);
