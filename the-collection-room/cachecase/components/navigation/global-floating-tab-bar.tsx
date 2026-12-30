@@ -6,6 +6,13 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import {
+  NAV_GRID_ICON_BOX,
+  NAV_GRID_ICON_SIZE,
+  NAV_ICON_SIZE,
+  NAV_PERSON_ICON_SIZE,
+  NavIconScale,
+} from '@/components/navigation/nav-icon-scale';
 import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { GLOBAL_TAB_HREF } from '@/lib/global-tab-navigation';
@@ -40,7 +47,6 @@ const BAR_BOTTOM_GAP = 4;
 const BAR_RADIUS = BAR_HEIGHT / 2;
 const BAR_BG = 'rgba(9,10,16,1)';
 const BAR_BORDER = 'rgba(100,105,145,0.28)';
-const ICON_SIZE = 28;
 const INACTIVE_COLOR = '#555762';
 // The owner's own collector profile (/(tabs)/profile) — not the Collection
 // grid anymore. See app/(tabs)/_layout.tsx's matching FEATURED_TAB for the
@@ -247,11 +253,22 @@ export function GlobalFloatingTabBar() {
                           // early return above already excludes every path
                           // this bar would need to light it up for — so
                           // active is always false here.
-                          <CacheCaseGridIcon active={false} />
-                        ) : tab.icon === 'messages' ? (
-                          <MessagesNavIcon color={INACTIVE_COLOR} size={ICON_SIZE} />
+                          // Unselected size, as in the tabs bar.
+                          <NavIconScale focused={false} box={NAV_GRID_ICON_BOX}>
+                            <CacheCaseGridIcon active={false} size={NAV_GRID_ICON_SIZE} />
+                          </NavIconScale>
                         ) : (
-                          <IconSymbol size={ICON_SIZE} name={tab.icon} color={INACTIVE_COLOR} />
+                          <NavIconScale focused={false}>
+                            {tab.icon === 'messages' ? (
+                              <MessagesNavIcon color={INACTIVE_COLOR} size={NAV_ICON_SIZE} />
+                            ) : (
+                              <IconSymbol
+                                size={tab.icon === 'person' ? NAV_PERSON_ICON_SIZE : NAV_ICON_SIZE}
+                                name={tab.icon}
+                                color={INACTIVE_COLOR}
+                              />
+                            )}
+                          </NavIconScale>
                         )}
                       </View>
                       {tab.name === 'messages' && messageBadge != null ? (

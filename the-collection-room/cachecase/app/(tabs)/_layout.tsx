@@ -8,6 +8,13 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CacheCaseGridIcon } from '@/components/navigation/cachecase-grid-icon';
+import {
+  NAV_GRID_ICON_BOX,
+  NAV_GRID_ICON_SIZE,
+  NAV_ICON_SIZE,
+  NAV_PERSON_ICON_SIZE,
+  NavIconScale,
+} from '@/components/navigation/nav-icon-scale';
 import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useUnreadCount } from '@/hooks/use-unread-count';
@@ -411,7 +418,11 @@ export default function TabLayout() {
             title: 'Home',
             // Explicit since the bar shows no text labels.
             tabBarAccessibilityLabel: 'Home',
-            tabBarIcon: ({ color }) => <IconSymbol size={ICON_SIZE} name="house" color={color} />,
+            tabBarIcon: ({ color, focused }) => (
+              <NavIconScale focused={focused}>
+                <IconSymbol size={NAV_ICON_SIZE} name="house" color={color} />
+              </NavIconScale>
+            ),
           }}
         />
         <Tabs.Screen
@@ -460,7 +471,11 @@ export default function TabLayout() {
             // The wrapping glow/shadow every featured-tab render already
             // applies (TabBarItem's iconLitWrap/iconLit below) still layers
             // on top of this unchanged.
-            tabBarIcon: ({ focused }) => <CacheCaseGridIcon active={focused} />,
+            tabBarIcon: ({ focused }) => (
+              <NavIconScale focused={focused} box={NAV_GRID_ICON_BOX}>
+                <CacheCaseGridIcon active={focused} size={NAV_GRID_ICON_SIZE} />
+              </NavIconScale>
+            ),
           }}
         />
         {/* Messages — the existing DM inbox (app/(tabs)/messages.tsx), with
@@ -471,8 +486,10 @@ export default function TabLayout() {
           options={{
             title: 'Messages',
             tabBarAccessibilityLabel: 'Messages',
-            tabBarIcon: ({ color }) => (
-              <MessagesNavIcon size={ICON_SIZE} color={typeof color === 'string' ? color : INACTIVE_COLOR} />
+            tabBarIcon: ({ color, focused }) => (
+              <NavIconScale focused={focused}>
+                <MessagesNavIcon size={NAV_ICON_SIZE} color={typeof color === 'string' ? color : INACTIVE_COLOR} />
+              </NavIconScale>
             ),
             tabBarBadge: messageBadge,
           }}
@@ -488,7 +505,11 @@ export default function TabLayout() {
             // Explicit since the bar shows no text labels — same reasoning
             // as index's tabBarAccessibilityLabel above.
             tabBarAccessibilityLabel: 'Dashboard',
-            tabBarIcon: ({ color }) => <IconSymbol size={ICON_SIZE} name="person" color={color} />,
+            tabBarIcon: ({ color, focused }) => (
+              <NavIconScale focused={focused}>
+                <IconSymbol size={NAV_PERSON_ICON_SIZE} name="person" color={color} />
+              </NavIconScale>
+            ),
           }}
         />
       </Tabs>
