@@ -21,6 +21,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { IconSymbol } from '@/components/ui/icon-symbol';
+import {
+  COLLECTOR_PROFILE_COLUMNS,
+  type CollectorProfileRow,
+  searchCollectorProfiles,
+  toRecentProfile,
+} from '@/lib/collector-search';
 import { navigateToProfile } from '@/lib/profile-navigation';
 import {
   loadRecentProfiles,
@@ -32,7 +38,6 @@ import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
 const SEARCH_DEBOUNCE_MS = 300;
-const SEARCH_LIMIT = 10;
 const SIDE_MARGIN = 16;
 const NOTCH_SIZE = 14;
 const OPEN_FADE_MS = 180;
@@ -46,58 +51,6 @@ type Props = {
   anchor: { x: number; y: number } | null;
 };
 
-type ProfileRow = {
-  id: string;
-  username: string;
-  display_name: string | null;
-  hero_display_name: string | null;
-  avatar_url: string | null;
-};
-
-function toRecentShape(row: ProfileRow): RecentProfile {
-  return {
-    id: row.id,
-    username: row.username,
-    displayName: row.hero_display_name || row.display_name || null,
-    avatarUrl: row.avatar_url ?? null,
-  };
-}
-
-// ilike patterns: the user's text is matched literally — its own % and _
-// (and the escape character) are escaped, never treated as wildcards.
-function likePattern(term: string) {
-  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
-
-// Public profile fields only, through the same world-readable profiles
-// table (profiles_select_public) the rest of the app reads. Two plain
-// .ilike() filters — values encoded by the client, never assembled into a
-// filter string — run in parallel and merged: username or display name,
-// case-insensitive, partial. Prefix matches on the username first.
-async function searchProfiles(term: string, excludeId: string | undefined): Promise<RecentProfile[]> {
-  const pattern = likePattern(term);
-  const columns = 'id, username, display_name, hero_display_name, avatar_url';
-  const [byUsername, byDisplayName] = await Promise.all([
-    supabase.from('profiles').select(columns).ilike('username', pattern).order('username').limit(SEARCH_LIMIT),
-    supabase.from('profiles').select(columns).ilike('display_name', pattern).order('username').limit(SEARCH_LIMIT),
-  ]);
-  if (byUsername.error) throw byUsername.error;
-  if (byDisplayName.error) throw byDisplayName.error;
-  const seen = new Map<string, ProfileRow>();
-  for (const row of [...(byUsername.data ?? []), ...(byDisplayName.data ?? [])] as ProfileRow[]) {
-    if (row.id !== excludeId && !seen.has(row.id)) seen.set(row.id, row);
-  }
-  const lower = term.toLowerCase();
-  return [...seen.values()]
-    .sort((a, b) => {
-      const aPrefix = a.username.toLowerCase().startsWith(lower) ? 0 : 1;
-      const bPrefix = b.username.toLowerCase().startsWith(lower) ? 0 : 1;
-      return aPrefix - bPrefix || a.username.localeCompare(b.username);
-    })
-    .slice(0, SEARCH_LIMIT)
-    .map(toRecentShape);
-}
-
 type SearchState =
   | { kind: 'idle' }
   | { kind: 'loading' }
@@ -107,7 +60,8 @@ type SearchState =
 // Find User — long-press the Feed's CacheCase logo. A compact panel
 // anchored under the logo (notch pointing at it) over a dimmed Feed: a
 // search box, then either this account's recent collectors or, while
-// typing, live search results. Tapping outside closes it; the Feed beneath
+// typing, live search results (lib/collector-search.ts, shared with
+// Home → Search). Tapping outside closes it; the Feed beneath
 // is untouched (its scroll position included). Opening a collector goes
 // through the app's one profile navigation helper (navigateToProfile).
 export function FindUserDropdown({ visible, onClose, currentUserId, anchor }: Props) {
@@ -159,7 +113,7 @@ export function FindUserDropdown({ visible, onClose, currentUserId, anchor }: Pr
     const seq = ++searchSeqRef.current;
     const timer = setTimeout(() => {
       setSearch({ kind: 'loading' });
-      searchProfiles(trimmed, currentUserId)
+      searchCollectorProfiles(trimmed, currentUserId)
         .then((profiles) => {
           if (searchSeqRef.current === seq) setSearch({ kind: 'results', profiles });
         })
@@ -206,7 +160,7 @@ export function FindUserDropdown({ visible, onClose, currentUserId, anchor }: Pr
     setNotice(null);
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, username, display_name, hero_display_name, avatar_url')
+      .select(COLLECTOR_PROFILE_COLUMNS)
       .eq('id', profile.id)
       .maybeSingle();
     setOpening(null);
@@ -219,7 +173,7 @@ export function FindUserDropdown({ visible, onClose, currentUserId, anchor }: Pr
       setNotice('That collector is no longer available.');
       return;
     }
-    openProfile(toRecentShape(data as ProfileRow));
+    openProfile(toRecentProfile(data as CollectorProfileRow));
   }
 
   // Layout: centered panel under the logo, inside the side margins, never

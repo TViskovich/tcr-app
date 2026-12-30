@@ -1,5 +1,12 @@
 import type { FollowListUser } from '@/hooks/use-follow-list';
 import {
+  COLLECTOR_PROFILE_COLUMNS,
+  type CollectorProfileRow,
+  fetchBlockedIds,
+  searchCollectorProfiles,
+  toRecentProfile,
+} from '@/lib/collector-search';
+import {
   advanceExploreCursor,
   type ExploreCursor,
   exploreBounds,
@@ -7,6 +14,7 @@ import {
   yearFromTerm,
 } from '@/lib/discover-query';
 import { attachPrimaryImageIds } from '@/lib/item-images';
+import { type RecentSearch, recentSearchKey } from '@/lib/recent-searches';
 import { supabase } from '@/lib/supabase';
 
 // Discover's Search & Explore queries. Every one is a plain read through the
@@ -106,10 +114,19 @@ export async function searchItems(term: string, viewerId: string, limit: number,
   return toDiscoverItems((data ?? []) as unknown as ItemRow[]);
 }
 
+const COLLECTION_SELECT =
+  'id, name, cover_source, cover_storage_path, cover_item_id, owner:profiles!folders_user_id_fkey(username)';
+
+function toDiscoverCollections(data: unknown): DiscoverCollection[] {
+  return ((data ?? []) as (Omit<DiscoverCollection, 'owner_username'> & { owner: { username: string | null } | null })[]).map(
+    ({ owner, ...folder }) => ({ ...folder, owner_username: owner?.username ?? null }),
+  );
+}
+
 export async function searchCollections(term: string, viewerId: string, limit: number, signal?: AbortSignal) {
   let query = supabase
     .from('folders')
-    .select('id, name, cover_source, cover_storage_path, cover_item_id, owner:profiles!folders_user_id_fkey(username)')
+    .select(COLLECTION_SELECT)
     .eq('is_public', true)
     .neq('user_id', viewerId)
     .ilike('name', `%${term}%`)
@@ -119,33 +136,18 @@ export async function searchCollections(term: string, viewerId: string, limit: n
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
-  return ((data ?? []) as unknown as (Omit<DiscoverCollection, 'owner_username'> & { owner: { username: string | null } | null })[]).map(
-    ({ owner, ...folder }) => ({ ...folder, owner_username: owner?.username ?? null }),
-  );
+  return toDiscoverCollections(data);
 }
 
-// Collectors by username or display name, with whether the viewer already
-// follows each (one batched query, so a row's Follow button is right on its
-// first render). Profiles the viewer blocked are left out here; RLS already
-// hides anyone who blocked the viewer, and hidden accounts.
+// Collectors through the app's one collector search (lib/collector-search.ts,
+// shared with Find User), plus whether the viewer already follows each (one
+// batched query, so a row's Follow button is right on its first render).
+// `term` here is the raw trimmed text: that search escapes it itself, so
+// usernames with "_" match.
 export async function searchCollectors(term: string, viewerId: string, limit: number, signal?: AbortSignal) {
-  let query = supabase
-    .from('profiles')
-    .select('id, username, display_name, avatar_url')
-    .or(ilikeAnyFilter(['username', 'display_name'], term))
-    .neq('id', viewerId)
-    .order('username')
-    .limit(limit + 10);
-  if (signal) query = query.abortSignal(signal);
-  const [{ data, error }, blocked] = await Promise.all([query, supabase.from('user_blocks').select('blocked_id')]);
-  if (error) throw new Error(error.message);
-  if (blocked.error) throw new Error(blocked.error.message);
-  const blockedIds = new Set((blocked.data ?? []).map((b: { blocked_id: string }) => b.blocked_id));
-  const profiles = ((data ?? []) as { id: string; username: string; display_name: string | null; avatar_url: string | null }[])
-    .filter((p) => !blockedIds.has(p.id))
-    .slice(0, limit);
+  const profiles = await searchCollectorProfiles(term, viewerId, limit, signal);
   if (!profiles.length) return [];
-  const { data: follows, error: followsError } = await supabase
+  let follows = supabase
     .from('follows')
     .select('following_id')
     .eq('follower_id', viewerId)
@@ -153,17 +155,135 @@ export async function searchCollectors(term: string, viewerId: string, limit: nu
       'following_id',
       profiles.map((p) => p.id),
     );
-  if (followsError) throw new Error(followsError.message);
-  const following = new Set((follows ?? []).map((f: { following_id: string }) => f.following_id));
-  return profiles.map(
-    (p): FollowListUser => ({
-      id: p.id,
-      username: p.username,
-      displayName: p.display_name,
-      avatarUrl: p.avatar_url,
-      isFollowedByViewer: following.has(p.id),
-    }),
-  );
+  if (signal) follows = follows.abortSignal(signal);
+  const { data, error } = await follows;
+  if (error) throw new Error(error.message);
+  const following = new Set((data ?? []).map((f: { following_id: string }) => f.following_id));
+  return profiles.map((p): FollowListUser => ({ ...p, isFollowedByViewer: following.has(p.id) }));
+}
+
+// Search's recent entries, re-checked through the viewer's own RLS with the
+// same rules as the searches above (other collectors' public, active items;
+// public collections; collectors not blocked either way). Returns the
+// entries still visible, refreshed with current names and images, keyed by
+// recentSearchKey; anything missing is no longer accessible. At most one
+// query per kind present (plus the viewer's block list for collectors).
+export async function revalidateRecentSearches(
+  entries: RecentSearch[],
+  viewerId: string,
+  signal?: AbortSignal,
+): Promise<Map<string, RecentSearch>> {
+  const idsOf = (kind: RecentSearch['kind']) => entries.filter((e) => e.kind === kind).map((e) => e.id);
+  const collectorIds = idsOf('collector');
+  const itemIds = idsOf('item');
+  const collectionIds = idsOf('collection');
+  const withSignal = <Q extends { abortSignal: (s: AbortSignal) => Q }>(q: Q) => (signal ? q.abortSignal(signal) : q);
+
+  const [collectors, items, collections] = await Promise.all([
+    collectorIds.length
+      ? Promise.all([
+          withSignal(supabase.from('profiles').select(COLLECTOR_PROFILE_COLUMNS).in('id', collectorIds)),
+          fetchBlockedIds(signal),
+        ]).then(([{ data, error }, blocked]) => {
+          if (error) throw new Error(error.message);
+          return ((data ?? []) as CollectorProfileRow[])
+            .filter((row) => row.id !== viewerId && !blocked.has(row.id))
+            .map((row): RecentSearch => ({ kind: 'collector', ...toRecentProfile(row) }));
+        })
+      : [],
+    itemIds.length
+      ? withSignal(publicItemsQuery(viewerId).in('id', itemIds)).then(async ({ data, error }) => {
+          if (error) throw new Error(error.message);
+          return (await toDiscoverItems((data ?? []) as unknown as ItemRow[])).map((item) => recentItem(item));
+        })
+      : [],
+    collectionIds.length
+      ? withSignal(
+          supabase
+            .from('folders')
+            .select(COLLECTION_SELECT)
+            .eq('is_public', true)
+            .neq('user_id', viewerId)
+            .in('id', collectionIds),
+        ).then(({ data, error }) => {
+          if (error) throw new Error(error.message);
+          return toDiscoverCollections(data).map((folder) => recentCollection(folder));
+        })
+      : [],
+  ]);
+  return new Map([...collectors, ...items, ...collections].map((entry) => [recentSearchKey(entry), entry]));
+}
+
+// The Recent entry for a result the viewer opened.
+export function recentItem(item: DiscoverItem): RecentSearch {
+  return {
+    kind: 'item',
+    id: item.id,
+    title: item.player?.trim() || item.title?.trim() || 'Untitled',
+    ownerUsername: item.owner_username,
+    imageId: item.primary_image_id,
+  };
+}
+
+export function recentCollection(folder: DiscoverCollection): RecentSearch {
+  return {
+    kind: 'collection',
+    id: folder.id,
+    name: folder.name,
+    ownerUsername: folder.owner_username,
+    cover_source: folder.cover_source,
+    cover_storage_path: folder.cover_storage_path,
+    cover_item_id: folder.cover_item_id,
+  };
+}
+
+export type FeaturedCollection = DiscoverCollection & {
+  owner_display_name: string | null;
+  total_items: number;
+};
+
+// How many of the newest candidates are checked for being non-empty.
+const FEATURED_CANDIDATES = 8;
+
+// The Search landing page's featured collection: another collector's newest
+// public top-level collection that has at least one item the viewer can see.
+// Counts come from folder_tally, the same RLS-scoped aggregate the
+// collection header uses, checked one candidate at a time (usually one
+// call). null when no collection qualifies.
+export async function fetchFeaturedCollection(viewerId: string, signal?: AbortSignal): Promise<FeaturedCollection | null> {
+  let query = supabase
+    .from('folders')
+    .select(
+      'id, name, cover_source, cover_storage_path, cover_item_id, owner:profiles!folders_user_id_fkey(username, display_name)',
+    )
+    .eq('is_public', true)
+    .neq('user_id', viewerId)
+    .is('parent_folder_id', null)
+    .order('created_at', { ascending: false })
+    .order('id')
+    .limit(FEATURED_CANDIDATES);
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  type Row = Omit<DiscoverCollection, 'owner_username'> & {
+    owner: { username: string | null; display_name: string | null } | null;
+  };
+  for (const { owner, ...folder } of (data ?? []) as unknown as Row[]) {
+    let tally = supabase.rpc('folder_tally', { p_folder_id: folder.id });
+    if (signal) tally = tally.abortSignal(signal);
+    const { data: rows, error: tallyError } = await tally;
+    if (tallyError) throw new Error(tallyError.message);
+    const total = Number((rows as { total_items: number | string }[] | null)?.[0]?.total_items);
+    if (Number.isFinite(total) && total > 0) {
+      return {
+        ...folder,
+        owner_username: owner?.username ?? null,
+        owner_display_name: owner?.display_name?.trim() || null,
+        total_items: total,
+      };
+    }
+  }
+  return null;
 }
 
 // One page of the Explore grid: other collectors' public items in the
