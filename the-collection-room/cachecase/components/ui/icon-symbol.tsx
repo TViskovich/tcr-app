@@ -49,6 +49,9 @@ const MAPPING = {
   'list.bullet': 'format-list-bulleted',
   'heart': 'favorite-border',
   'heart.fill': 'favorite',
+  // Engagement rail — solid glyphs
+  'ellipsis.bubble.fill': 'textsms',
+  'arrowshape.turn.up.right.fill': 'forward',
   'line.3.horizontal': 'menu',
   'star': 'star-border',
   'star.fill': 'star',

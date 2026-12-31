@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -356,6 +356,9 @@ type Props = {
   // back as zoomUri/zoomCacheKey. Called with zoomed=false for every page's
   // initial mount too, so callers must only clear state for the SAME id.
   onZoomedImageChange?: (imageId: string, zoomed: boolean) => void;
+  // Laid over the image's lower-right corner, fixed while pages swipe
+  // (Item Detail's engagement rail). Touches outside it reach the image.
+  overlay?: ReactNode;
 };
 
 // Portrait hero, horizontally swipeable across an item's real gallery (see
@@ -371,7 +374,7 @@ type Props = {
 // before deciding how many pages/dots to render; an entry with no `uri` yet
 // simply renders ZoomableItemImage's existing placeholder until one arrives
 // on a later render, in place, under the same `id` key.
-export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedImageChange }: Props) {
+export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedImageChange, overlay }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const pageWidth = windowWidth - HERO_OUTER_PADDING * 2;
   const clampedInitial = Math.min(Math.max(initialIndex, 0), Math.max(images.length - 1, 0));
@@ -396,24 +399,33 @@ export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedI
     if (clamped !== activeIndex) setActiveIndex(clamped);
   };
 
+  const overlayLayer = overlay ? (
+    <View style={styles.overlay} pointerEvents="box-none">
+      {overlay}
+    </View>
+  ) : null;
+
   // 0 or 1 image — render the plain hero, no FlatList/paging overhead and
   // no dot indicator.
   if (images.length <= 1) {
     return (
       <View style={styles.wrap}>
-        <ZoomableItemImage
-          uri={images[0]?.uri}
-          status={images[0]?.status}
-          cacheKey={images[0]?.cacheKey}
-          zoomUri={images[0]?.zoomUri}
-          zoomCacheKey={images[0]?.zoomCacheKey}
-          pageWidth={pageWidth}
-          index={0}
-          totalImages={images.length}
-          onPress={onPress}
-          onZoomChange={handleZoomChange}
-          imageId={images[0]?.id ?? 'none'}
-        />
+        <View>
+          <ZoomableItemImage
+            uri={images[0]?.uri}
+            status={images[0]?.status}
+            cacheKey={images[0]?.cacheKey}
+            zoomUri={images[0]?.zoomUri}
+            zoomCacheKey={images[0]?.zoomCacheKey}
+            pageWidth={pageWidth}
+            index={0}
+            totalImages={images.length}
+            onPress={onPress}
+            onZoomChange={handleZoomChange}
+            imageId={images[0]?.id ?? 'none'}
+          />
+          {overlayLayer}
+        </View>
         <LinearGradient colors={['rgba(0,0,0,0.22)', 'transparent']} style={styles.fade} pointerEvents="none" />
       </View>
     );
@@ -421,6 +433,7 @@ export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedI
 
   return (
     <View style={styles.wrap}>
+      <View>
       <FlatList
         data={images}
         // Keyed by the immutable gallery-row id, NOT by uri/index — a
@@ -469,6 +482,8 @@ export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedI
           />
         )}
       />
+      {overlayLayer}
+      </View>
 
       {/* Same dot treatment as the profile rail's carousel indicator
           (components/profile-v2/profile-v2-selector.tsx) — reused here for
@@ -526,6 +541,11 @@ const styles = StyleSheet.create({
   placeholderText: {
     color: PV2.textTertiary,
     fontSize: 14,
+  },
+  overlay: {
+    position: 'absolute',
+    right: 6,
+    bottom: 14,
   },
   dots: {
     flexDirection: 'row',

@@ -22,6 +22,7 @@ import { PhotoAdjuster } from '@/components/collection/photo-adjuster';
 import { CollapsibleSection } from '@/components/item-detail/collapsible-section';
 import { GradedToggle, GradingCompanyField } from '@/components/item-detail/graded-toggle';
 import { OptionWithOtherField } from '@/components/item-detail/option-with-other-field';
+import { EngagementRail } from '@/components/engagement/engagement-rail';
 import { ItemActionBar } from '@/components/item-detail/item-action-bar';
 import { useReportFlow } from '@/components/moderation/report-sheet';
 import { ItemCommentsSheet } from '@/components/item-detail/item-comments-sheet';
@@ -48,6 +49,7 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useItemGrailMembership } from '@/hooks/use-item-grail-membership';
 import { useItemImages } from '@/hooks/use-item-images';
 import { invalidateFolderCoversForItemChange } from '@/hooks/use-signed-folder-covers';
+import { useCommentCount } from '@/hooks/use-comment-count';
 import { useItemLikes } from '@/hooks/use-item-likes';
 import { useSavedCard } from '@/hooks/use-saved';
 import { fetchItemCollectionIds } from '@/lib/collection-memberships';
@@ -761,6 +763,12 @@ export default function ItemDetailScreen() {
   const { likeCount: itemLikeCount, liked: itemLiked, inFlight: itemLikeInFlight, toggle: toggleItemLike } =
     useItemLikes(id, currentUserId);
   const [itemCommentsVisible, setItemCommentsVisible] = useState(false);
+  // The engagement rail's comment count: the same rows ItemCommentsSheet
+  // lists, re-counted when it closes.
+  const { count: itemCommentCount, refresh: refreshItemCommentCount } = useCommentCount(
+    'item_comments',
+    id ? { item_id: id } : null,
+  );
   // CacheCase-owned Share Item sheet (replaces jumping straight to the
   // native share sheet) — see components/share/share-sheet.tsx.
   // shareNavigatingRef is a synchronous re-entry guard for its "Post to
@@ -2150,7 +2158,49 @@ export default function ItemDetailScreen() {
               onReorder={handleReorderPhotos}
             />
           ) : (
-            <ItemImageCarousel images={carouselImages} onZoomedImageChange={handleZoomedImageChange} />
+            <ItemImageCarousel
+              images={carouselImages}
+              onZoomedImageChange={handleZoomedImageChange}
+              overlay={
+                // View mode only (edit mode has the gallery manager; a
+                // transferred-out item has no social actions) — the same
+                // handlers as the row it replaces.
+                item && !isTransferredOut ? (
+                  <EngagementRail
+                    actions={[
+                      {
+                        key: 'like',
+                        onPress: toggleItemLike,
+                        selected: itemLiked,
+                        disabled: itemLikeInFlight,
+                        count: itemLikeCount,
+                        accessibilityLabel: itemLiked ? 'Unlike' : 'Like',
+                      },
+                      {
+                        key: 'comments',
+                        onPress: () => setItemCommentsVisible(true),
+                        count: itemCommentCount,
+                        accessibilityLabel: 'Comment',
+                      },
+                      {
+                        key: 'tag',
+                        onPress:
+                          tagAction === 'save'
+                            ? toggleItemSave
+                            : tagAction === 'collectorTags'
+                              ? () => setTagSheetVisible(true)
+                              : undefined,
+                        selected: canSave && itemSaved,
+                        disabled: canSave && savingItemSave,
+                        accessibilityLabel: canSave && itemSaved ? 'Remove tag' : 'Tag',
+                        testID: 'item-tag-button',
+                      },
+                      { key: 'share', onPress: () => setShareSheetVisible(true), accessibilityLabel: 'Share' },
+                    ]}
+                  />
+                ) : undefined
+              }
+            />
           )}
 
           {editMode ? (
@@ -2599,24 +2649,9 @@ export default function ItemDetailScreen() {
           ) : (
             /* ── View Mode — the new permanent layout ── */
             <>
-              <ItemActionBar
-                onPressCacheCaseId={BETA_FEATURES.registry ? handleCacheCaseIdPress : undefined}
-                onPressComment={() => setItemCommentsVisible(true)}
-                liked={itemLiked}
-                likeCount={itemLikeCount}
-                likeInFlight={itemLikeInFlight}
-                onPressLike={toggleItemLike}
-                onPressShare={() => setShareSheetVisible(true)}
-                onPressTag={
-                  tagAction === 'save'
-                    ? toggleItemSave
-                    : tagAction === 'collectorTags'
-                      ? () => setTagSheetVisible(true)
-                      : undefined
-                }
-                tagSelected={canSave && itemSaved}
-                tagBusy={canSave && savingItemSave}
-              />
+              {/* Comment / Like / Tag / Share are on the image (engagement
+                  rail above); this keeps only the CacheCase ID button. */}
+              <ItemActionBar onPressCacheCaseId={BETA_FEATURES.registry ? handleCacheCaseIdPress : undefined} />
 
               <ItemIdentity title={identity.title} subtitleLines={identity.subtitleLines} />
 
@@ -2796,7 +2831,10 @@ export default function ItemDetailScreen() {
 
       <ItemCommentsSheet
         visible={itemCommentsVisible}
-        onClose={() => setItemCommentsVisible(false)}
+        onClose={() => {
+          setItemCommentsVisible(false);
+          refreshItemCommentCount();
+        }}
         itemId={id}
         itemTitle={item.title || 'Card'}
         currentUserId={currentUserId}

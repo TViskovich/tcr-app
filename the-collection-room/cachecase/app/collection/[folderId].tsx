@@ -36,6 +36,7 @@ import { CollectionSearchBar } from '@/components/collection/collection-search-b
 import { CollectionReorderGrid, type ReorderGridAutoScroll } from '@/components/collection/collection-reorder-grid';
 import { CreateFolderModal } from '@/components/collection/create-folder-modal';
 import { FolderCommentsSheet } from '@/components/collection/folder-comments-sheet';
+import { EngagementRail, type EngagementRailAction } from '@/components/engagement/engagement-rail';
 import { ShareSheet } from '@/components/share/share-sheet';
 import { FolderCoverAdjuster } from '@/components/collection/folder-cover-adjuster';
 import { FolderCoverImage } from '@/components/collection/folder-cover-image';
@@ -78,6 +79,7 @@ import {
 import { prefetchItemDetailImages, useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useScrollResponsiveNavbar } from '@/hooks/use-scroll-responsive-navbar';
 import { useTaggingAvailable } from '@/hooks/use-tagging-available';
+import { useCommentCount } from '@/hooks/use-comment-count';
 import { useAuth } from '@/lib/auth';
 import { folderMetadataLine } from '@/lib/folder-metadata';
 import { applySavedOrder, type GridGeometry, reconcileOrder, sameOrder } from '@/lib/grid-reorder';
@@ -386,6 +388,16 @@ export default function CollectionFolderScreen() {
     inFlight: folderLikeInFlight,
     toggle: toggleFolderLike,
   } = useFolderLikes(folderId, currentUserId);
+  // Comment counts for the engagement rail — the same rows each comments
+  // sheet lists, re-counted when that sheet closes.
+  const { count: folderCommentCount, refresh: refreshFolderCommentCount } = useCommentCount(
+    'folder_comments',
+    folderId ? { folder_id: folderId } : null,
+  );
+  const { count: galleryCommentCount, refresh: refreshGalleryCommentCount } = useCommentCount(
+    'gallery_comments',
+    folderId && activePlayer ? { folder_id: folderId, player_key: activePlayer } : null,
+  );
 
   // Request-identity guard — plain incrementing counter, not
   // AbortController: loadFolder is called from two places (the mount/
@@ -549,6 +561,32 @@ export default function CollectionFolderScreen() {
       );
     }
     return null;
+  }
+
+  // The hero's engagement rail (components/engagement/engagement-rail.tsx):
+  // the same Like / Comments / Tag / Share handlers as the row it replaces.
+  // Comments is the collection's thread, or in gallery mode the gallery's.
+  function folderRailActions(comments: { onPress: () => void; count: number | null; label: string }): EngagementRailAction[] {
+    return [
+      {
+        key: 'like',
+        onPress: toggleFolderLike,
+        selected: liked,
+        disabled: folderLikeInFlight,
+        count: likeCount,
+        accessibilityLabel: liked ? 'Unlike collection' : 'Like collection',
+      },
+      { key: 'comments', onPress: comments.onPress, count: comments.count, accessibilityLabel: comments.label },
+      {
+        key: 'tag',
+        onPress: canSave ? toggleFolderSave : tagAction === 'collectorTags' ? () => setTagSheetVisible(true) : undefined,
+        selected: canSave && folderSaved,
+        disabled: canSave && savingFolderSave,
+        accessibilityLabel: canSave && folderSaved ? 'Remove tag' : 'Tag',
+        testID: 'collection-tag-button',
+      },
+      { key: 'share', onPress: () => setShareSheetVisible(true), accessibilityLabel: 'Share collection' },
+    ];
   }
 
   const [search, setSearch] = useState('');
@@ -2001,7 +2039,18 @@ export default function CollectionFolderScreen() {
               locations={[0, 0.45, 1]}
               style={styles.coverHeroShade}
             />
-            <View style={styles.coverHeroOverlay}>{renderFolderInfo(true)}</View>
+            {/* Details on the left, the engagement rail on the right, bottom
+                aligned — the rail rises with a longer title/description. */}
+            <View style={styles.coverHeroOverlay}>
+              <View style={styles.coverHeroInfo}>{renderFolderInfo(true)}</View>
+              <EngagementRail
+                actions={folderRailActions({
+                  onPress: () => setCommentsVisible(true),
+                  count: folderCommentCount,
+                  label: 'Collection comments',
+                })}
+              />
+            </View>
           </View>
         )}
         {/* Show more on a long description: the full text, below the cover. */}
@@ -2076,6 +2125,8 @@ export default function CollectionFolderScreen() {
             <Text style={[styles.itemCountLabel, onCover && styles.onCoverSecondary]}>Collection count unavailable</Text>
           )}
 
+          {/* On the cover these live in the engagement rail instead. */}
+          {!onCover && (
           <View style={styles.galleryActionsGroup}>
             <Pressable onPress={() => setCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Collection comments">
               <IconSymbol name="message" size={20} color={PV2.textPrimary} />
@@ -2102,6 +2153,7 @@ export default function CollectionFolderScreen() {
             </Pressable>
             {renderTagButton()}
           </View>
+          )}
         </View>
       </>
     );
@@ -2633,37 +2685,28 @@ export default function CollectionFolderScreen() {
                       )}
                     </>
                   )}
-                  <View style={styles.heroTextWrap}>
-                    <Text style={styles.heroTitle} numberOfLines={1}>
-                      {screenTitle}
-                    </Text>
-                    {!showInitialLoading && (
-                      <Text style={styles.heroCount}>ITEMS {String(visibleCount).padStart(2, '0')}</Text>
-                    )}
+                  <View style={styles.heroBottomRow}>
+                    <View style={styles.heroTextWrap}>
+                      <Text style={styles.heroTitle} numberOfLines={1}>
+                        {screenTitle}
+                      </Text>
+                      {!showInitialLoading && (
+                        <Text style={styles.heroCount}>ITEMS {String(visibleCount).padStart(2, '0')}</Text>
+                      )}
+                    </View>
+                    <EngagementRail
+                      style={styles.heroRail}
+                      actions={folderRailActions({
+                        onPress: () => setGalleryCommentsVisible(true),
+                        count: galleryCommentCount,
+                        label: 'Gallery comments',
+                      })}
+                    />
                   </View>
                 </View>
               </GestureDetector>
             </View>
 
-            {/* Same Comment/Like/Share(/Tag) row as the default-grid
-                sticky bar above (renderFolderStickyBar). */}
-            <View style={styles.galleryActionsRow}>
-              <Pressable onPress={() => setGalleryCommentsVisible(true)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Gallery comments">
-                <IconSymbol name="message" size={20} color={PV2.textPrimary} />
-              </Pressable>
-              <Pressable onPress={toggleFolderLike} disabled={folderLikeInFlight} hitSlop={10} style={styles.likeBtn}>
-                <IconSymbol
-                  name={liked ? 'heart.fill' : 'heart'}
-                  size={20}
-                  color={liked ? PV2.accent : PV2.textPrimary}
-                />
-                <Text style={[styles.likeCount, liked && styles.likeCountActive]}>{likeCount}</Text>
-              </Pressable>
-              <Pressable onPress={() => setShareSheetVisible(true)} hitSlop={10} style={styles.iconBtn}>
-                <IconSymbol name="square.and.arrow.up" size={20} color={PV2.textPrimary} />
-              </Pressable>
-              {renderTagButton()}
-            </View>
           </>
         ) : (
           <>
@@ -3230,7 +3273,10 @@ export default function CollectionFolderScreen() {
 
       <FolderCommentsSheet
         visible={commentsVisible}
-        onClose={() => setCommentsVisible(false)}
+        onClose={() => {
+          setCommentsVisible(false);
+          refreshFolderCommentCount();
+        }}
         folderId={folderId}
         folderTitle={folderTitle}
         currentUserId={currentUserId}
@@ -3238,7 +3284,10 @@ export default function CollectionFolderScreen() {
 
       <GalleryCommentsSheet
         visible={galleryCommentsVisible}
-        onClose={() => setGalleryCommentsVisible(false)}
+        onClose={() => {
+          setGalleryCommentsVisible(false);
+          refreshGalleryCommentCount();
+        }}
         folderId={folderId}
         playerKey={activePlayer}
         galleryTitle={screenTitle}
@@ -3507,8 +3556,19 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     justifyContent: 'flex-end',
   },
+  // Gallery hero: title block on the left, engagement rail on the right,
+  // bottom aligned.
+  heroBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
   heroTextWrap: {
+    flex: 1,
     padding: 18,
+  },
+  heroRail: {
+    paddingRight: 8,
+    paddingBottom: 12,
   },
   heroTitle: {
     fontSize: 26,
@@ -3536,20 +3596,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     color: 'rgba(255,255,255,0.85)',
-  },
-  // Comment / Like / Share — one row, left-aligned, evenly gapped (same
-  // three-action social model as the feed's own post cards, see
-  // components/feed/post-card.tsx's actionsRow). Replaces the old two-side
-  // left/right split that grouped like+comment on one side and
-  // bookmark+share on the other. Tag (renderTagButton) sits last in the
-  // same evenly gapped row.
-  galleryActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 24,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 10,
   },
   // Folder cover/hero banner — edge-to-edge (no horizontal margin, like
   // this screen's own grid below), landscape FOLDER_COVER_ASPECT_RATIO,
@@ -3579,8 +3625,15 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 6,
     paddingBottom: 6,
+  },
+  coverHeroInfo: {
+    flex: 1,
     gap: 4,
   },
   // A collection without a cover: the same details, no image space.
