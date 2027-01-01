@@ -239,9 +239,12 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#2A2A2A',
   },
+  // No photo: a near-black charcoal square, only just lifted off the card
+  // (PV2.bg #0a0a0f) so the avatar area still reads, with the initial on it.
   avatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#0F0F14',
   },
   avatarInitial: {
     color: '#fff',
