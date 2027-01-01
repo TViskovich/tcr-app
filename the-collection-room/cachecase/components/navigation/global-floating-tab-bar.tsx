@@ -14,6 +14,7 @@ import {
   NavIconScale,
 } from '@/components/navigation/nav-icon-scale';
 import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
+import { GlowPillBorder } from '@/components/ui/glow-border';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { GLOBAL_TAB_HREF } from '@/lib/global-tab-navigation';
 import { useMessageBadgeCount } from '@/lib/message-badge-context';
@@ -46,7 +47,6 @@ const BAR_HORIZONTAL_INSET = 32;
 const BAR_BOTTOM_GAP = 4;
 const BAR_RADIUS = BAR_HEIGHT / 2;
 const BAR_BG = 'rgba(9,10,16,1)';
-const BAR_BORDER = 'rgba(100,105,145,0.28)';
 const INACTIVE_COLOR = '#555762';
 // The owner's own collector profile (/(tabs)/profile) — not the Collection
 // grid anymore. See app/(tabs)/_layout.tsx's matching FEATURED_TAB for the
@@ -284,6 +284,10 @@ export function GlobalFloatingTabBar() {
             </View>
           </GestureDetector>
         </View>
+        {/* Cyan → blue → violet outline and glow around the whole pill,
+            shared with the Item Detail panel. Decorative, over the shell's
+            edge only (clear of the icons), never takes touches. */}
+        <GlowPillBorder radius={BAR_RADIUS} />
       </View>
     </Animated.View>
   );
@@ -307,8 +311,10 @@ const styles = StyleSheet.create({
     height: BAR_HEIGHT,
     borderRadius: BAR_RADIUS,
     backgroundColor: BAR_BG,
+    // The 1pt border keeps the bar's inner layout unchanged; the visible
+    // outline is GlowPillBorder, laid over this shell.
     borderWidth: 1,
-    borderColor: BAR_BORDER,
+    borderColor: 'transparent',
     overflow: 'hidden',
   },
   tabBarContent: {

@@ -16,6 +16,7 @@ import {
   NavIconScale,
 } from '@/components/navigation/nav-icon-scale';
 import { MessagesNavIcon } from '@/components/navigation/nav-outline-icons';
+import { GlowPillBorder } from '@/components/ui/glow-border';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useUnreadCount } from '@/hooks/use-unread-count';
 import { useAuth } from '@/lib/auth';
@@ -74,7 +75,6 @@ const BAR_RADIUS = BAR_HEIGHT / 2;
 // Same dark surface as before, fully opaque — no see-through content
 // behind the floating pill.
 const BAR_BG = 'rgba(9,10,16,1)';
-const BAR_BORDER = 'rgba(100,105,145,0.28)';
 const ICON_SIZE = 28;
 const INACTIVE_COLOR = '#555762';
 // The CacheCase tab (now the owner's own profile, not the Collection grid
@@ -373,6 +373,10 @@ function AnimatedTabBar({ state, descriptors, emitter, navigateToTab }: BottomTa
             </View>
           </GestureDetector>
         </View>
+        {/* Cyan → blue → violet outline and glow around the whole pill,
+            shared with the Item Detail panel. Decorative, over the shell's
+            edge only (clear of the icons), never takes touches. */}
+        <GlowPillBorder radius={BAR_RADIUS} />
       </View>
     </Animated.View>
   );
@@ -544,8 +548,10 @@ const styles = StyleSheet.create({
     height: BAR_HEIGHT,
     borderRadius: BAR_RADIUS,
     backgroundColor: BAR_BG,
+    // The 1pt border keeps the bar's inner layout unchanged; the visible
+    // outline is GlowPillBorder, laid over this shell.
     borderWidth: 1,
-    borderColor: BAR_BORDER,
+    borderColor: 'transparent',
     overflow: 'hidden',
   },
   tabBarContent: {
