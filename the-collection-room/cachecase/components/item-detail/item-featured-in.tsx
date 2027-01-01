@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useRouter } from 'expo-router';
 
+import { infoCardStyles } from '@/components/item-detail/item-metadata-section';
 import { PV2 } from '@/components/profile-v2/profile-v2-theme';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useFolderAncestry } from '@/hooks/use-folder-ancestry';
@@ -23,21 +24,26 @@ type Props = {
 // links, while an invisible additional collection is simply left out.
 // Renders nothing while the home path is loading or if its lookup failed, so
 // the page never shows a broken or placeholder link.
+//
+// Laid out as a metadata cell (blue-tinted) beside Estimated Value. While
+// the home path loads only the label shows, so the row doesn't reflow.
 export function ItemFeaturedIn({ folderId, otherFolderIds = [] }: Props) {
   const { status, path } = useFolderAncestry(folderId);
-  if (status === 'loading' || status === 'error') return null;
+  if (status === 'error') return null;
 
   return (
-    <View style={styles.wrap}>
-      <Text style={styles.header}>Featured In</Text>
-      <View style={styles.lines}>
-        {path ? <FeaturedTrail path={path} /> : <Text style={styles.unavailable}>Collection not available</Text>}
-        {otherFolderIds
-          .filter((otherId) => otherId !== folderId)
-          .map((otherId) => (
-            <OtherCollectionTrail key={otherId} folderId={otherId} />
-          ))}
-      </View>
+    <View style={[infoCardStyles.card, styles.wrap]}>
+      <Text style={infoCardStyles.label}>Featured In</Text>
+      {status !== 'loading' && (
+        <View style={styles.lines}>
+          {path ? <FeaturedTrail path={path} /> : <Text style={styles.unavailable}>Collection not available</Text>}
+          {otherFolderIds
+            .filter((otherId) => otherId !== folderId)
+            .map((otherId) => (
+              <OtherCollectionTrail key={otherId} folderId={otherId} />
+            ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -65,7 +71,8 @@ function FeaturedTrail({ path }: { path: { id: string; name: string }[] }) {
             style={({ pressed }) => [styles.crumb, pressed && styles.crumbPressed]}
             accessibilityRole="link"
             accessibilityLabel={`Open collection ${crumb.name}`}>
-            <Text style={styles.crumbText} numberOfLines={1}>
+            {/* Two lines in a half-width cell; longer names truncate. */}
+            <Text style={styles.crumbText} numberOfLines={2}>
               {crumb.name}
             </Text>
           </Pressable>
@@ -76,22 +83,15 @@ function FeaturedTrail({ path }: { path: { id: string; name: string }[] }) {
 }
 
 const styles = StyleSheet.create({
-  // Same horizontal inset/spacing rhythm as ItemMetadataSection above it.
+  // A metadata cell, tinted blue: fills its half of the Featured In /
+  // Estimated Value row (and stretches to match the taller side).
   wrap: {
-    marginTop: 20,
-    paddingHorizontal: 20,
-  },
-  // Same section-label treatment as RelatedItemsGrid's header.
-  header: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: PV2.textTertiary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
-    marginBottom: 8,
+    flex: 1,
+    backgroundColor: 'rgba(28,58,92,0.30)',
+    borderColor: 'rgba(110,170,230,0.38)',
   },
   // Wraps onto further lines for a long or deep path; each name is capped
-  // to one line and truncates within the row's width.
+  // to two lines and truncates within the cell's width.
   lines: {
     gap: 6,
   },
@@ -110,8 +110,8 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   crumbText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 17,
+    fontWeight: '700',
     color: PV2.actionPrimary,
   },
   separator: {

@@ -4,18 +4,20 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import Animated, { useAnimatedScrollHandler, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PhotoAdjuster } from '@/components/collection/photo-adjuster';
@@ -24,6 +26,9 @@ import { GradedToggle, GradingCompanyField } from '@/components/item-detail/grad
 import { OptionWithOtherField } from '@/components/item-detail/option-with-other-field';
 import { EngagementRail } from '@/components/engagement/engagement-rail';
 import { ItemActionBar } from '@/components/item-detail/item-action-bar';
+import { ItemArtworkHeaderReflection, ItemArtworkReflection } from '@/components/item-detail/item-artwork-reflection';
+import { ItemDetailHeaderBackdrop } from '@/components/item-detail/item-detail-header-backdrop';
+import { ItemPanelGlowBorder } from '@/components/item-detail/item-panel-glow-border';
 import { useReportFlow } from '@/components/moderation/report-sheet';
 import { ItemCommentsSheet } from '@/components/item-detail/item-comments-sheet';
 import { CollectorTagSheet } from '@/components/tagging/collector-tag-sheet';
@@ -31,8 +36,8 @@ import { ItemDescription } from '@/components/item-detail/item-description';
 import { ItemIdentity } from '@/components/item-detail/item-identity';
 import { buildItemImageList, ItemImageCarousel, type CarouselImage } from '@/components/item-detail/item-image-carousel';
 import { ItemImageGalleryManager } from '@/components/item-detail/item-image-gallery-manager';
-import { ItemMetadataSection, type MetadataRow } from '@/components/item-detail/item-metadata-section';
-import { ItemOwnerRow } from '@/components/item-detail/item-owner-row';
+import { infoCardStyles, ItemMetadataSection, type MetadataRow } from '@/components/item-detail/item-metadata-section';
+import { ITEM_OWNER_ROW_HEIGHT, ItemOwnerRow } from '@/components/item-detail/item-owner-row';
 import { AddToCollectionsModal } from '@/components/item-detail/add-to-collections-modal';
 import { MoveItemModal } from '@/components/item-detail/move-item-modal';
 import { ItemFeaturedIn } from '@/components/item-detail/item-featured-in';
@@ -53,6 +58,16 @@ import { useCommentCount } from '@/hooks/use-comment-count';
 import { useItemLikes } from '@/hooks/use-item-likes';
 import { useSavedCard } from '@/hooks/use-saved';
 import { fetchItemCollectionIds } from '@/lib/collection-memberships';
+import {
+  formatPlayerNumber,
+  parsePlayerNumber,
+  PLAYER_NUMBER_NONE,
+  PLAYER_NUMBER_FIELD_WIDTH,
+  PLAYER_NUMBER_MENU_HEIGHT,
+  PLAYER_NUMBER_OPTIONS,
+  playerNumberFromOption,
+  playerNumberToForm,
+} from '@/lib/player-number';
 import { tagIconAction } from '@/lib/tag-icon-action';
 import { useSignedItemImages } from '@/hooks/use-signed-item-images';
 import { useRegisteredCardForItem } from '@/hooks/use-registered-card';
@@ -113,6 +128,8 @@ import { shouldMaterializeLegacyImage } from '@/lib/legacy-item-image';
 type EditForm = {
   title: string;
   player: string;
+  // '' = not specified (lib/player-number.ts).
+  playerNumber: string;
   team: string;
   year: string;
   brand: string;
@@ -230,6 +247,7 @@ function itemToForm(item: CollectionItem): EditForm {
   return {
     title: item.title ?? '',
     player: item.player ?? '',
+    playerNumber: playerNumberToForm(item.player_number),
     team: item.team ?? '',
     year: item.year?.toString() ?? '',
     brand: item.brand ?? '',
@@ -343,7 +361,7 @@ function buildIdentity(item: CollectionItem): { title: string; subtitleLines: (s
 
 function buildMetadataRows(item: CollectionItem): MetadataRow[] {
   return [
-    { label: 'Player', value: item.player },
+    { label: 'Player', value: item.player, badge: formatPlayerNumber(item.player_number) },
     { label: 'Team', value: item.team },
     { label: 'Year', value: item.year != null ? String(item.year) : null },
     { label: 'Set', value: item.brand },
@@ -564,12 +582,33 @@ function ItemDetailHeaderBar({
   title,
   left,
   right,
+  scrollY,
+  transparentAtRest,
 }: {
   insetsTop: number;
   title: string;
   left: ReactNode;
   right?: ReactNode;
+  // Given: the bar floats over the page (which must pad its top by
+  // insetsTop + HEADER_ROW_HEIGHT) and blurs what scrolls under it.
+  scrollY?: SharedValue<number>;
+  // Clear at rest, over the page's artwork reflection band.
+  transparentAtRest?: boolean;
 }) {
+  if (scrollY) {
+    return (
+      <View style={[headerBarStyles.floating, { paddingTop: insetsTop }]}>
+        <ItemDetailHeaderBackdrop scrollY={scrollY} transparentAtRest={transparentAtRest} />
+        <View style={headerBarStyles.row}>
+          <View style={headerBarStyles.slotLeft}>{left}</View>
+          <Text style={headerBarStyles.title} numberOfLines={1}>
+            {title}
+          </Text>
+          <View style={headerBarStyles.slotRight}>{right}</View>
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={[headerBarStyles.bar, { paddingTop: insetsTop }]}>
       <View style={headerBarStyles.row}>
@@ -586,6 +625,13 @@ function ItemDetailHeaderBar({
 const headerBarStyles = StyleSheet.create({
   bar: {
     backgroundColor: PV2.bg,
+  },
+  floating: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
   },
   row: {
     flexDirection: 'row',
@@ -638,13 +684,28 @@ export default function ItemDetailScreen() {
   // subtitle display data).
   const cacheIdentity = currentUserId ?? 'anon';
   const insets = useSafeAreaInsets();
-  const { onScroll: navbarOnScroll, scrollEventThrottle: navbarScrollEventThrottle } =
-    useScrollResponsiveNavbar();
+  const { scrollEventThrottle: navbarScrollEventThrottle } = useScrollResponsiveNavbar();
+  // Page scroll offset, on the UI thread: drives the header blur fade.
+  // (The navbar hook's onScroll is a no-op, so this handler replaces it.)
+  const scrollY = useSharedValue(0);
+  const onPageScroll = useAnimatedScrollHandler((event) => {
+    scrollY.value = event.contentOffset.y;
+  });
 
   const [item, setItem] = useState<CollectionItem | null>(null);
   const [ownerProfile, setOwnerProfile] = useState<OwnerProfile | null>(null);
   const [fetching, setFetching] = useState(true);
   const [editMode, setEditMode] = useState(false);
+  // The hero page showing (reported by ItemImageCarousel after a swipe);
+  // the information panel's artwork reflection follows it. The carousel
+  // remounts at its first page whenever edit mode toggles, so this resets
+  // with it.
+  const [heroIndex, setHeroIndex] = useState(0);
+  const [heroIndexEditMode, setHeroIndexEditMode] = useState(editMode);
+  if (heroIndexEditMode !== editMode) {
+    setHeroIndexEditMode(editMode);
+    setHeroIndex(0);
+  }
   const [form, setForm] = useState<EditForm | null>(null);
   // Pokémon-specific metadata (Phase 2) — fetched alongside the base item
   // only when item.item_type === 'pokemon' (see fetchItem below), never for
@@ -695,6 +756,7 @@ export default function ItemDetailScreen() {
   const editItemIsPrivate = !editItemIsPublic;
   const [saving, setSaving] = useState(false);
   const [grailsLoading, setGrailsLoading] = useState(false);
+  const [favoriteSaving, setFavoriteSaving] = useState(false);
   const [grailsRemoving, setGrailsRemoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
@@ -799,11 +861,24 @@ export default function ItemDetailScreen() {
   // removed from Grails elsewhere while this screen was underneath). The
   // first focus is skipped — the hook already loads on mount. Removals made
   // anywhere also arrive instantly via the shared Grails event stream.
+  // Another collector viewing this item: the owner's slot rows (read-only;
+  // profile_grail_slots is publicly readable under the usual block /
+  // moderation / hidden-account guards) — only for the Grails badge.
+  const { isInGrails: isInOwnerGrails, refresh: refreshOwnerGrailMembership } = useItemGrailMembership(
+    item && !isOwner ? item.user_id : undefined,
+  );
+  // Grails badge: 64pt box (the star fills ~82% of it), a little smaller
+  // on narrow screens.
+  const { width: windowWidth } = useWindowDimensions();
+  const grailBadgeSize = Math.round(Math.min(64, windowWidth * 0.16));
   const grailFocusCountRef = useRef(0);
   useFocusEffect(
     useCallback(() => {
-      if (grailFocusCountRef.current++ > 0) refreshGrailMembership();
-    }, [refreshGrailMembership]),
+      if (grailFocusCountRef.current++ > 0) {
+        refreshGrailMembership();
+        refreshOwnerGrailMembership();
+      }
+    }, [refreshGrailMembership, refreshOwnerGrailMembership]),
   );
   // Not gated on isOwner — RLS (registered_cards_select_visible) already
   // restricts what a non-owner can read (public rows, or their own), so
@@ -1488,6 +1563,7 @@ export default function ItemDetailScreen() {
         .update({
           title: form.title.trim() || null,
           player: form.player.trim() || null,
+          player_number: parsePlayerNumber(form.playerNumber),
           team: form.team.trim() || null,
           year: form.year ? parseInt(form.year, 10) : null,
           brand: form.brand.trim() || null,
@@ -1882,6 +1958,32 @@ export default function ItemDetailScreen() {
     }, 500);
   }
 
+  // Favorite (owner only): the star flips at once; a failed save puts it
+  // back. The item's own flag, so it shows under Favorites in every
+  // collection the item is in. RLS keeps it owner-only (items_update_own).
+  async function handleFavoriteToggle() {
+    if (!item || !isOwner || favoriteSaving) return;
+    const itemId = item.id;
+    const next = !item.is_favorite;
+    const setFlag = (value: boolean) =>
+      setItem((prev) => (prev && prev.id === itemId ? { ...prev, is_favorite: value } : prev));
+    setFavoriteSaving(true);
+    setFlag(next);
+    const { data, error } = await supabase
+      .from('collection_items')
+      .update({ is_favorite: next })
+      .eq('id', itemId)
+      .select('is_favorite')
+      .maybeSingle();
+    setFavoriteSaving(false);
+    if (error || !data) {
+      setFlag(!next);
+      Alert.alert('Error', next ? 'Couldn’t add to Favorites. Please try again.' : 'Couldn’t remove from Favorites. Please try again.');
+      return;
+    }
+    setFlag(data.is_favorite === true);
+  }
+
   async function handleGrailsToggle() {
     if (!item) return;
     if (isInGrails(item.id)) {
@@ -1989,8 +2091,15 @@ export default function ItemDetailScreen() {
     item?.image_url,
     item?.id,
   ]);
+  // The image the information panel reflects: the hero page showing, or
+  // (while that page's signed uri is still pending) the first image that
+  // has one.
+  const reflectionImage =
+    (carouselImages[heroIndex]?.uri ? carouselImages[heroIndex] : undefined) ??
+    carouselImages.find((img) => !!img.uri);
 
   const headerTitle = editMode ? 'Edit Item' : (item?.title ?? 'Item Detail');
+  const showHeaderReflection = !editMode && !!reflectionImage?.uri;
 
   if (fetching) {
     return (
@@ -2045,6 +2154,7 @@ export default function ItemDetailScreen() {
   // item_not_shareable check, which stays authoritative for every case.
   const dmShareKnownBlocked =
     isOwner && item.is_public === false && !grailSlotsLoading && !isInGrails(item.id);
+  const showGrailBadge = isOwner ? isInGrails(item.id) : isInOwnerGrails(item.id);
   const metadataRows = isPokemonItem
     ? buildPokemonMetadataRows(item, pokemonDetails)
     : isComicBookItem
@@ -2062,7 +2172,9 @@ export default function ItemDetailScreen() {
     // Dropdowns open as part of the page here (AnchoredMenuHost +
     // AnchoredMenuLayer): the page keeps scrolling with a menu open, and the
     // menu moves with it.
-    <AnchoredMenuHost style={styles.screen}>
+    // topInset: this screen's header is drawn inside the host, so menus
+    // keep below it.
+    <AnchoredMenuHost style={styles.screen} topInset={insets.top + HEADER_ROW_HEIGHT}>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* Non-owner viewers get the Report "..." as their header-right
@@ -2070,6 +2182,8 @@ export default function ItemDetailScreen() {
           after Share, for non-owners only. */}
       <ItemDetailHeaderBar
         insetsTop={insets.top}
+        scrollY={scrollY}
+        transparentAtRest={showHeaderReflection}
         title={headerTitle}
         left={
           editMode ? (
@@ -2112,16 +2226,20 @@ export default function ItemDetailScreen() {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? undefined : 'height'}>
-        <ScrollView
+        <Animated.ScrollView
           style={styles.scroll}
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 24 },
+            {
+              paddingTop: insets.top + HEADER_ROW_HEIGHT,
+              paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 24,
+            },
           ]}
+          scrollIndicatorInsets={{ top: HEADER_ROW_HEIGHT }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
-          onScroll={navbarOnScroll}
+          onScroll={onPageScroll}
           scrollEventThrottle={navbarScrollEventThrottle}>
 
           {/* Instagram-style owner identity row — avatar + @username,
@@ -2130,6 +2248,17 @@ export default function ItemDetailScreen() {
               a navigation/identity row: no edit affordance, and it doesn't
               affect the existing owner-only card further down the screen
               (that one stays gated to !isOwner). */}
+          {/* View mode: the hero's artwork, blurred and mirrored above it,
+              behind the floating header and the collector row. */}
+          {showHeaderReflection && reflectionImage ? (
+            <ItemArtworkHeaderReflection
+              uri={reflectionImage.uri}
+              cacheKey={reflectionImage.cacheKey}
+              width={windowWidth}
+              headerBottom={insets.top + HEADER_ROW_HEIGHT}
+              heroTop={insets.top + HEADER_ROW_HEIGHT + (ownerProfile ? ITEM_OWNER_ROW_HEIGHT : 0)}
+            />
+          ) : null}
           {ownerProfile && (
             <ItemOwnerRow
               username={ownerProfile.username}
@@ -2161,12 +2290,15 @@ export default function ItemDetailScreen() {
             <ItemImageCarousel
               images={carouselImages}
               onZoomedImageChange={handleZoomedImageChange}
+              onActiveIndexChange={setHeroIndex}
               overlay={
                 // View mode only (edit mode has the gallery manager; a
                 // transferred-out item has no social actions) — the same
                 // handlers as the row it replaces.
                 item && !isTransferredOut ? (
                   <EngagementRail
+                    // Lifted clear of the information panel's overlap.
+                    style={styles.railAboveInfoPanel}
                     actions={[
                       {
                         key: 'like',
@@ -2181,6 +2313,15 @@ export default function ItemDetailScreen() {
                         onPress: () => setItemCommentsVisible(true),
                         count: itemCommentCount,
                         accessibilityLabel: 'Comment',
+                      },
+                      {
+                        // Owner only (no Tag on your own item).
+                        key: 'favorite',
+                        onPress: isOwner ? handleFavoriteToggle : undefined,
+                        selected: item.is_favorite === true,
+                        disabled: favoriteSaving,
+                        accessibilityLabel: item.is_favorite ? 'Remove from Favorites' : 'Add to Favorites',
+                        testID: 'item-favorite-button',
                       },
                       {
                         key: 'tag',
@@ -2500,6 +2641,16 @@ export default function ItemDetailScreen() {
                   <Text style={editStyles.sectionHeader}>Card Details</Text>
                   <EditField label="Title" value={form.title} onChange={updateField('title')} />
                   <EditField label="Player" value={form.player} onChange={updateField('player')} />
+                  <SelectField
+                    label="Player Number"
+                    value={form.playerNumber || null}
+                    options={PLAYER_NUMBER_OPTIONS}
+                    triggerWidth={PLAYER_NUMBER_FIELD_WIDTH}
+                    menuMaxHeight={PLAYER_NUMBER_MENU_HEIGHT}
+                    placeholder={PLAYER_NUMBER_NONE}
+                    onChange={(option) => updateField('playerNumber')(playerNumberFromOption(option))}
+                    scrollable
+                  />
                   <EditField label="Team" value={form.team} onChange={updateField('team')} />
                   <EditField label="Year" value={form.year} onChange={updateField('year')} extra={{ keyboardType: 'number-pad', maxLength: 4 }} />
 
@@ -2648,56 +2799,123 @@ export default function ItemDetailScreen() {
             </>
           ) : (
             /* ── View Mode — the new permanent layout ── */
-            <>
+            // The information panel: rounded top corners, laid slightly
+            // over the bottom of the image so they show against it.
+            <View style={styles.infoPanel}>
+              {reflectionImage?.uri ? (
+                // The hero image, blurred and mirrored, fading into the
+                // page colour (Apple Music–style). Same signed uri and
+                // cacheKey as the hero: no second download.
+                <ItemArtworkReflection
+                  uri={reflectionImage.uri}
+                  cacheKey={reflectionImage.cacheKey}
+                  width={windowWidth}
+                  radius={INFO_PANEL_RADIUS}
+                />
+              ) : (
+                <>
+                  {/* No image: the dark charcoal gradient, with a muted
+                      teal/navy cast at the top, easing through a restrained
+                      warm brown/plum into the page background. */}
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['#1E252B', '#141B23', '#16141A', PV2.bg]}
+                    locations={[0, 0.35, 0.7, 1]}
+                    style={styles.infoPanelGradient}
+                  />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(64,120,150,0.10)', 'rgba(0,0,0,0)', 'rgba(120,70,60,0.10)', 'rgba(0,0,0,0)']}
+                    locations={[0, 0.4, 0.75, 1]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.infoPanelGradient}
+                  />
+                </>
+              )}
+              {/* Illuminated cyan → blue → violet outline along the
+                  rounded top, fading down the sides. */}
+              <ItemPanelGlowBorder width={windowWidth} radius={INFO_PANEL_RADIUS} />
+              {/* Gold foil badge while the item holds one of its owner's
+                  Grails slots (entry_type 'item'). Decorative. */}
+              {showGrailBadge && (
+                <Image
+                  source={GRAILS_BADGE}
+                  style={[styles.grailBadge, { width: grailBadgeSize, height: grailBadgeSize }]}
+                  contentFit="contain"
+                  pointerEvents="none"
+                  accessibilityRole="image"
+                  accessibilityLabel="In Grails"
+                />
+              )}
               {/* Comment / Like / Tag / Share are on the image (engagement
                   rail above); this keeps only the CacheCase ID button. */}
               <ItemActionBar onPressCacheCaseId={BETA_FEATURES.registry ? handleCacheCaseIdPress : undefined} />
 
-              <ItemIdentity title={identity.title} subtitleLines={identity.subtitleLines} />
+              <ItemIdentity
+                title={identity.title}
+                subtitleLines={identity.subtitleLines}
+                trailingInset={showGrailBadge ? grailBadgeSize - 8 : 0}
+              />
 
-              {/* Owner card — only ever reachable for non-owners, since
-                  entering edit mode is gated to isOwner above. */}
+              <ItemDescription description={item.description} />
+
+              {/* Featured In — the collection path this item lives in, each
+                  level linking to that collection — sits beside Estimated
+                  Value. Not shown for transferred-out items (separate
+                  branch above): they're no longer in it. */}
+              <ItemMetadataSection
+                key={item.id}
+                rows={metadataRows}
+                featuredIn={<ItemFeaturedIn folderId={item.folder_id} otherFolderIds={collectionIds ?? []} />}
+              />
+
+              {/* Collector card — non-owners only (edit mode is gated to
+                  isOwner above). Same rounded card as the metadata cells;
+                  the row above the image is the compact identity, this adds
+                  the display name. */}
               {!isOwner && ownerProfile && (
                 <TouchableOpacity
-                  style={styles.ownerCard}
+                  style={[infoCardStyles.card, styles.ownerCard]}
                   onPress={() =>
                     router.push({
                       pathname: '/user/[username]',
                       params: { username: ownerProfile.username },
                     })
                   }
-                  activeOpacity={0.7}>
-                  <View style={styles.ownerAvatar}>
-                    {ownerProfile.avatar_url ? (
-                      <Image
-                        source={{ uri: ownerProfile.avatar_url }}
-                        style={StyleSheet.absoluteFill}
-                        contentFit="cover"
-                        transition={200}
-                      />
-                    ) : (
-                      <View style={[StyleSheet.absoluteFill, styles.ownerAvatarPlaceholder]}>
-                        <Text style={styles.ownerAvatarInitial}>
-                          {(ownerProfile.display_name || ownerProfile.username).charAt(0).toUpperCase()}
-                        </Text>
-                      </View>
-                    )}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Collector, ${ownerProfile.display_name || ownerProfile.username}, @${ownerProfile.username}`}>
+                  <Text style={infoCardStyles.label}>Collector</Text>
+                  <View style={styles.ownerRow}>
+                    <View style={styles.ownerAvatar}>
+                      {ownerProfile.avatar_url ? (
+                        <Image
+                          source={{ uri: ownerProfile.avatar_url }}
+                          style={StyleSheet.absoluteFill}
+                          contentFit="cover"
+                          transition={200}
+                        />
+                      ) : (
+                        <View style={[StyleSheet.absoluteFill, styles.ownerAvatarPlaceholder]}>
+                          <Text style={styles.ownerAvatarInitial}>
+                            {(ownerProfile.display_name || ownerProfile.username).charAt(0).toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    <View style={styles.ownerText}>
+                      <Text style={styles.ownerName} numberOfLines={1}>
+                        {ownerProfile.display_name || ownerProfile.username}
+                      </Text>
+                      <Text style={styles.ownerUsername} numberOfLines={1}>
+                        @{ownerProfile.username}
+                      </Text>
+                    </View>
+                    <IconSymbol name="chevron.right" size={14} color={PV2.textTertiary} />
                   </View>
-                  <Text style={styles.ownerName}>
-                    {ownerProfile.display_name || ownerProfile.username}
-                  </Text>
-                  <Text style={styles.ownerUsername}>@{ownerProfile.username}</Text>
                 </TouchableOpacity>
               )}
-
-              <ItemDescription description={item.description} />
-
-              <ItemMetadataSection key={item.id} rows={metadataRows} />
-
-              {/* The collection path this item lives in, each level linking
-                  to that collection. Not shown for transferred-out items
-                  (separate branch above) — they're no longer in it. */}
-              <ItemFeaturedIn folderId={item.folder_id} otherFolderIds={collectionIds ?? []} />
 
               <RelatedItemsGrid />
 
@@ -2765,12 +2983,12 @@ export default function ItemDetailScreen() {
                   })()}
                 </View>
               )}
-            </>
+            </View>
           )}
 
           {/* Open dropdowns draw here — part of the scrolling page. */}
           <AnchoredMenuLayer />
-        </ScrollView>
+        </Animated.ScrollView>
       </KeyboardAvoidingView>
 
       {isOwner && (
@@ -2956,10 +3174,48 @@ const editStyles = StyleSheet.create({
   },
 });
 
+// assets/images/grails-badge.png — the Grails artwork (192px, transparent).
+const GRAILS_BADGE = require('@/assets/images/grails-badge.png');
+
+const INFO_PANEL_RADIUS = 30;
+const INFO_PANEL_OVERLAP = 28;
+const INFO_PANEL_GRADIENT_HEIGHT = 720;
+
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: PV2.bg,
+  },
+  // View mode's information panel: the page background with rounded top
+  // corners, overlapping the image's bottom edge by INFO_PANEL_OVERLAP
+  // (drawn after the image, so it sits on top of it).
+  infoPanel: {
+    marginTop: -INFO_PANEL_OVERLAP,
+    paddingTop: 8,
+    backgroundColor: PV2.bg,
+    borderTopLeftRadius: INFO_PANEL_RADIUS,
+    borderTopRightRadius: INFO_PANEL_RADIUS,
+  },
+  // The panel's gradient covers its upper part (title, cells, collector)
+  // and ends in the page color, so a long page below it continues
+  // seamlessly.
+  infoPanelGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: INFO_PANEL_GRADIENT_HEIGHT,
+    borderTopLeftRadius: INFO_PANEL_RADIUS,
+    borderTopRightRadius: INFO_PANEL_RADIUS,
+  },
+  // Top-right of the information panel, inside its rounded corner.
+  grailBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 12,
+  },
+  railAboveInfoPanel: {
+    marginBottom: INFO_PANEL_OVERLAP,
   },
   center: {
     flex: 1,
@@ -2989,41 +3245,45 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: 48,
   },
-  // Owner profile — shrinks to content so only the avatar+name area is tappable
+  // Collector card — full width under the metadata grid.
   ownerCard: {
-    flexDirection: 'column',
+    marginTop: 10,
+    marginHorizontal: 20,
+  },
+  ownerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'center',
-    marginTop: 16,
-    gap: 4,
+    gap: 12,
+    marginTop: 4,
   },
   ownerAvatar: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: '#2A2A2A',
-    marginBottom: 2,
   },
   ownerAvatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   ownerAvatarInitial: {
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: '700',
     color: '#FFFFFF',
   },
+  ownerText: {
+    flex: 1,
+    minWidth: 0,
+  },
   ownerName: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
     color: '#FFFFFF',
-    textAlign: 'center',
   },
   ownerUsername: {
     fontSize: 13,
-    color: 'rgba(255,255,255,0.50)',
-    textAlign: 'center',
+    color: 'rgba(255,255,255,0.55)',
   },
   // Owner-only management actions — kept at the very bottom, out of the
   // primary browsing flow, per the "understated" design direction.

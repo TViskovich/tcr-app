@@ -359,6 +359,9 @@ type Props = {
   // Laid over the image's lower-right corner, fixed while pages swipe
   // (Item Detail's engagement rail). Touches outside it reach the image.
   overlay?: ReactNode;
+  // Reports the page now showing, after a swipe settles (Item Detail's
+  // artwork reflection follows it).
+  onActiveIndexChange?: (index: number) => void;
 };
 
 // Portrait hero, horizontally swipeable across an item's real gallery (see
@@ -374,7 +377,14 @@ type Props = {
 // before deciding how many pages/dots to render; an entry with no `uri` yet
 // simply renders ZoomableItemImage's existing placeholder until one arrives
 // on a later render, in place, under the same `id` key.
-export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedImageChange, overlay }: Props) {
+export function ItemImageCarousel({
+  images,
+  onPress,
+  initialIndex = 0,
+  onZoomedImageChange,
+  overlay,
+  onActiveIndexChange,
+}: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const pageWidth = windowWidth - HERO_OUTER_PADDING * 2;
   const clampedInitial = Math.min(Math.max(initialIndex, 0), Math.max(images.length - 1, 0));
@@ -396,7 +406,10 @@ export function ItemImageCarousel({ images, onPress, initialIndex = 0, onZoomedI
   const handleMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const index = Math.round(e.nativeEvent.contentOffset.x / pageWidth);
     const clamped = Math.min(images.length - 1, Math.max(0, index));
-    if (clamped !== activeIndex) setActiveIndex(clamped);
+    if (clamped !== activeIndex) {
+      setActiveIndex(clamped);
+      onActiveIndexChange?.(clamped);
+    }
   };
 
   const overlayLayer = overlay ? (

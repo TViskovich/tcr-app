@@ -8,17 +8,18 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 // Detail (cover and gallery heroes) and Item Detail. Each screen passes its
 // own existing handlers and counts; this only lays them out.
 //
-// Order is fixed: Like, Comments, Tag, Share. An action whose handler is
-// missing is left out (e.g. no Tag for a signed-out viewer). A count shows
+// Order is fixed: Like, Comments, Favorite, Tag, Share. An action whose
+// handler is missing is left out (e.g. no Tag for a signed-out viewer; only
+// the owner gets Favorite, and the owner has no Tag). A count shows
 // under an icon only when the screen has a real number for it — never a
 // placeholder.
 
 type IconName = ComponentProps<typeof IconSymbol>['name'];
 
 export type EngagementRailAction = {
-  key: 'like' | 'comments' | 'tag' | 'share';
+  key: 'like' | 'comments' | 'favorite' | 'tag' | 'share';
   onPress?: () => void;
-  // Selected state (liked / tagged): the icon turns the accent color.
+  // Selected state (liked / favorited / tagged): the icon turns its accent color.
   selected?: boolean;
   disabled?: boolean;
   count?: number | null;
@@ -28,14 +29,19 @@ export type EngagementRailAction = {
 
 // Solid glyphs throughout (TikTok-style): white when idle, the accent color
 // when selected (liked / tagged), so the state reads by color, not outline.
+// Favorite: a solid white star like the others, solid gold (the metadata
+// cells' gold) when the item is a Favorite.
 const ICONS: Record<EngagementRailAction['key'], IconName> = {
   like: 'heart.fill',
   comments: 'ellipsis.bubble.fill',
+  favorite: 'star.fill',
   tag: 'tag.fill',
   share: 'arrowshape.turn.up.right.fill',
 };
+// Item Detail's METADATA_GOLD (components/item-detail/item-metadata-section.tsx).
+const FAVORITE_GOLD = '#E3BF6B';
 const ICON_SIZE = 30;
-const ORDER: EngagementRailAction['key'][] = ['like', 'comments', 'tag', 'share'];
+const ORDER: EngagementRailAction['key'][] = ['like', 'comments', 'favorite', 'tag', 'share'];
 
 export function EngagementRail({ actions, style }: { actions: EngagementRailAction[]; style?: StyleProp<ViewStyle> }) {
   const byKey = new Map(actions.map((a) => [a.key, a]));
@@ -69,7 +75,7 @@ export function EngagementRail({ actions, style }: { actions: EngagementRailActi
                   name={ICONS[key]}
                   size={ICON_SIZE}
                   weight="semibold"
-                  color={action.selected ? PV2.accent : '#FFFFFF'}
+                  color={action.selected ? (key === 'favorite' ? FAVORITE_GOLD : PV2.accent) : '#FFFFFF'}
                 />
               </View>
             </View>

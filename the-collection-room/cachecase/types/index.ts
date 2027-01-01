@@ -91,6 +91,21 @@ export type CollectionItem = {
   year: number | null;
   brand: string | null;
   player: string | null;
+  // Sports cards only: the player's jersey number, 0–99 (NULL = not
+  // specified) — supabase/migrations/20261231120000_add_collection_item_
+  // player_number.sql. Optional here: reads with an explicit column list
+  // don't include it.
+  player_number?: number | null;
+  // The owner's Favorite flag (supabase/migrations/20261231140000_add_
+  // collection_item_favorite.sql) — the item's own, so it shows in every
+  // collection the item is placed in. Optional: reads with an explicit
+  // column list don't include it.
+  is_favorite?: boolean;
+  // Client-only: when the item was placed in the collection it was loaded
+  // from (that collection_item_memberships row's created_at). Set only on
+  // rows read through a placement (lib/collection-membership-rules.ts
+  // placedItem); drives Collection Detail's Newest filter.
+  added_to_collection_at?: string;
   team: string | null;
   grade: string | null;
   grading_company: string | null;

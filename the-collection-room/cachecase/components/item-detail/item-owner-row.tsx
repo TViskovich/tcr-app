@@ -39,11 +39,15 @@ export function ItemOwnerRow({ username, avatarUrl, onPress }: Props) {
   );
 }
 
+// The row's fixed height (Item Detail lines its artwork reflection band up
+// with the hero below this row).
+export const ITEM_OWNER_ROW_HEIGHT = 44;
+
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 44,
+    height: ITEM_OWNER_ROW_HEIGHT,
     // Matches ItemIdentity's own paddingHorizontal (components/item-detail/
     // item-identity.tsx) — this screen's standard content inset. No
     // vertical padding/margin here — height + alignItems:'center' alone

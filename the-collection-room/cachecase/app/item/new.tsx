@@ -84,6 +84,14 @@ import {
   TRADING_CARD_FRANCHISE_OPTIONS,
   UNSPECIFIED_FRANCHISE_MESSAGE,
 } from '@/lib/trading-card-options';
+import {
+  parsePlayerNumber,
+  PLAYER_NUMBER_NONE,
+  PLAYER_NUMBER_FIELD_WIDTH,
+  PLAYER_NUMBER_MENU_HEIGHT,
+  PLAYER_NUMBER_OPTIONS,
+  playerNumberFromOption,
+} from '@/lib/player-number';
 import { supabase } from '@/lib/supabase';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 import type { CollectibleItemType, ComicConditionType, OtherItemCategory } from '@/types';
@@ -116,6 +124,8 @@ const SELECTABLE_TYPES = COLLECTIBLE_TYPES.filter((t) => t.value !== 'figurine' 
 type FormState = {
   title: string;
   player: string;
+  // Sports cards: '' = not specified (lib/player-number.ts).
+  playerNumber: string;
   team: string;
   year: string;
   brand: string;
@@ -129,6 +139,7 @@ type FormState = {
 const INITIAL_FORM: FormState = {
   title: '',
   player: '',
+  playerNumber: '',
   team: '',
   year: '',
   brand: '',
@@ -852,6 +863,7 @@ export default function AddItemScreen() {
             item_type: itemType,
             title: form.title.trim() || null,
             player: form.player.trim() || null,
+            player_number: parsePlayerNumber(form.playerNumber),
             team: form.team.trim() || null,
             year: form.year ? parseInt(form.year, 10) : null,
             brand: form.brand.trim() || null,
@@ -1132,6 +1144,16 @@ export default function AddItemScreen() {
                 {/* Card Details */}
                 <Text style={styles.sectionHeader}>Card Details</Text>
                 {field('Player', 'player', form, update)}
+                <SelectField
+                  label="Player Number"
+                  value={form.playerNumber || null}
+                  options={PLAYER_NUMBER_OPTIONS}
+                  triggerWidth={PLAYER_NUMBER_FIELD_WIDTH}
+                  menuMaxHeight={PLAYER_NUMBER_MENU_HEIGHT}
+                  placeholder={PLAYER_NUMBER_NONE}
+                  onChange={(option) => update('playerNumber')(playerNumberFromOption(option))}
+                  scrollable
+                />
                 {field('Title', 'title', form, update)}
                 {field('Team', 'team', form, update)}
                 {field('Year', 'year', form, update, { keyboardType: 'number-pad', maxLength: 4 })}

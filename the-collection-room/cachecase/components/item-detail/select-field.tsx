@@ -27,6 +27,11 @@ type SelectFieldProps = {
   // there's more room there (see AnchoredMenu's scrollable). On the item
   // screens (AnchoredMenuHost) the page still scrolls around an open menu.
   scrollable?: boolean;
+  // Compact trigger this wide (left-aligned under its label), for short
+  // values such as Player Number. Default: full width.
+  triggerWidth?: number;
+  // Cap for a scrollable menu's list (see AnchoredMenu maxListHeight).
+  menuMaxHeight?: number;
 };
 
 export function SelectField({
@@ -37,6 +42,8 @@ export function SelectField({
   onChange,
   inline = false,
   scrollable = false,
+  triggerWidth,
+  menuMaxHeight,
 }: SelectFieldProps) {
   const { open, anchor, triggerRef, openMenu, closeMenu } = useAnchoredMenu();
   return (
@@ -44,18 +51,32 @@ export function SelectField({
       <Text style={inline ? fieldStyles.inlineLabel : fieldStyles.label}>{label}</Text>
       <Pressable
         ref={triggerRef}
-        style={[fieldStyles.trigger, inline && fieldStyles.inlineTrigger]}
+        style={[
+          fieldStyles.trigger,
+          inline && fieldStyles.inlineTrigger,
+          triggerWidth !== undefined && [fieldStyles.compactTrigger, { width: triggerWidth }],
+        ]}
         onPress={openMenu}
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint={`Opens ${label} options`}>
-        <Text style={value ? fieldStyles.triggerValue : fieldStyles.triggerPlaceholder} numberOfLines={1}>
+        <Text
+          style={[
+            value ? fieldStyles.triggerValue : fieldStyles.triggerPlaceholder,
+            triggerWidth !== undefined && fieldStyles.compactText,
+          ]}
+          numberOfLines={1}>
           {value || placeholder || `Select ${label}`}
         </Text>
         <Text style={fieldStyles.chevron}>▾</Text>
       </Pressable>
 
-      <AnchoredMenu visible={open} anchor={anchor} onRequestClose={closeMenu} scrollable={scrollable}>
+      <AnchoredMenu
+        visible={open}
+        anchor={anchor}
+        onRequestClose={closeMenu}
+        scrollable={scrollable}
+        maxListHeight={menuMaxHeight}>
         {options.map((option) => {
           const selected = option === value;
           return (
@@ -199,6 +220,15 @@ const fieldStyles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     backgroundColor: PV2.collectorPanelBg,
+  },
+  // A fixed-width trigger: left-aligned, a little less side padding so a
+  // short placeholder ("Not specified") still fits beside the chevron.
+  compactTrigger: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+  },
+  compactText: {
+    marginRight: 4,
   },
   triggerValue: {
     flex: 1,

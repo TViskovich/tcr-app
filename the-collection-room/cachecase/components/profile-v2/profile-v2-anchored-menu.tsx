@@ -116,6 +116,10 @@ type Props = {
   // so it opens leftward instead of running off-screen. Default 'start'
   // (left edges aligned) — every existing menu renders exactly as before.
   align?: 'start' | 'end';
+  // A scrollable menu's list cap, when shorter than the default
+  // just-over-half-screen (scrollableMaxHeight) suits it. Optional — every
+  // existing menu keeps the default.
+  maxListHeight?: number;
 };
 
 const SCREEN_MARGIN = 16;
@@ -192,7 +196,15 @@ export function AnchoredMenu(props: Props) {
   return host ? <HostedAnchoredMenu {...props} host={host} /> : <ModalAnchoredMenu {...props} />;
 }
 
-function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollable = false, align = 'start' }: Props) {
+function ModalAnchoredMenu({
+  visible,
+  anchor,
+  onRequestClose,
+  children,
+  scrollable = false,
+  align = 'start',
+  maxListHeight,
+}: Props) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // The menu's own rendered height (0 until its first layout). The menu is
@@ -241,7 +253,10 @@ function ModalAnchoredMenu({ visible, anchor, onRequestClose, children, scrollab
               menuHeight === 0 && styles.menuMeasuring,
             ]}>
             {scrollable ? (
-              <MenuScrollList maxHeight={scrollableMaxHeight(windowHeight, insets)}>{children}</MenuScrollList>
+              <MenuScrollList
+                maxHeight={Math.min(scrollableMaxHeight(windowHeight, insets), maxListHeight ?? Number.POSITIVE_INFINITY)}>
+                {children}
+              </MenuScrollList>
             ) : (
               children
             )}
@@ -272,6 +287,7 @@ type HostedEntry = {
   anchor: AnchorRect;
   children: ReactNode;
   scrollable: boolean;
+  maxListHeight?: number;
   align: 'start' | 'end';
   onRequestClose: () => void;
 };
@@ -283,6 +299,9 @@ function createMenuStore() {
   // The host's own view: its top edge is the top of the visible page area
   // (just under the screen's header).
   let hostView: View | null = null;
+  // Height of a header drawn inside the host, above the page (see
+  // AnchoredMenuHost's topInset).
+  let topInset = 0;
   const listeners = new Set<() => void>();
   let snapshot: HostSnapshot = { entries: [], layers: 0 };
   function emit(next: Partial<HostSnapshot>) {
@@ -326,8 +345,11 @@ function createMenuStore() {
       hostView = view;
     },
     measureHostTop(callback: (y: number) => void) {
-      if (hostView) hostView.measureInWindow((_x, y) => callback(y));
-      else callback(0);
+      if (hostView) hostView.measureInWindow((_x, y) => callback(y + topInset));
+      else callback(topInset);
+    },
+    setTopInset(next: number) {
+      topInset = next;
     },
     setBox(id: string, box: View | null) {
       if (box) boxes.set(id, box);
@@ -356,8 +378,20 @@ const AnchoredMenuHostContext = createContext<MenuStore | null>(null);
 const TAP_SLOP = 10;
 
 // Wraps the whole screen: provides the store and watches for outside taps.
-export function AnchoredMenuHost({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+// `topInset`: for a screen whose own header is drawn inside the host (Item
+// Detail), the header's height — the visible page area starts below it, so
+// a menu never opens up under the header.
+export function AnchoredMenuHost({
+  children,
+  style,
+  topInset = 0,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  topInset?: number;
+}) {
   const [store] = useState(createMenuStore);
+  store.setTopInset(topInset);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   function handleTouchStart(e: GestureResponderEvent) {
@@ -439,7 +473,7 @@ function HostedMenuLayer({ store }: { store: MenuStore }) {
 // publish below changes the snapshot, and re-rendering on that would run the
 // publish again — an endless update loop.
 function HostedAnchoredMenu({ host, ...props }: Props & { host: MenuStore }) {
-  const { visible, anchor, onRequestClose, children, scrollable = false, align = 'start' } = props;
+  const { visible, anchor, onRequestClose, children, scrollable = false, align = 'start', maxListHeight } = props;
   const hosted = useSyncExternalStore(host.subscribe, host.hasLayer);
   const id = useId();
   const open = hosted && visible && !!anchor;
@@ -448,7 +482,7 @@ function HostedAnchoredMenu({ host, ...props }: Props & { host: MenuStore }) {
   // (a no-op when nothing changed). Re-renders come from the owner only —
   // see the subscription comment above.
   useEffect(() => {
-    host.set(id, open && anchor ? { anchor, children, scrollable, align, onRequestClose } : null);
+    host.set(id, open && anchor ? { anchor, children, scrollable, maxListHeight, align, onRequestClose } : null);
   });
   useEffect(() => () => host.set(id, null), [host, id]);
 
@@ -523,7 +557,9 @@ function HostedMenuBox({
     chrome: MENU_CHROME,
     // Long (scrollable) lists keep their just-over-half-screen cap; short
     // menus are only capped when the space around their field requires it.
-    maxListHeight: entry.scrollable ? scrollableMaxHeight(windowHeight, insets) : Number.POSITIVE_INFINITY,
+    maxListHeight: entry.scrollable
+      ? Math.min(scrollableMaxHeight(windowHeight, insets), entry.maxListHeight ?? Number.POSITIVE_INFINITY)
+      : Number.POSITIVE_INFINITY,
   });
   const openAbove = ready && placement.side === 'above';
   const below = anchor.y + anchor.height + 6 - origin.y;
