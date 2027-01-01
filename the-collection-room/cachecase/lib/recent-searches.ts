@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { createAccountRecents } from '@/lib/account-recents';
+import { createRecentSearchQueries, normalizeSearchQuery } from '@/lib/recent-search-queries';
 
 // Search's "Recent" list (Home → Search, focused, empty field): collectors,
 // items and collections the signed-in account opened from Search results.
@@ -59,3 +60,14 @@ export const recentSearches = createAccountRecents<RecentSearch>({
   keyOf: recentSearchKey,
   storage: AsyncStorage,
 });
+
+// The typed queries behind Search's landing-page bubbles (see
+// lib/recent-search-queries.ts): a separate list from the entries above.
+export const recentSearchQueries = createRecentSearchQueries(AsyncStorage);
+
+// Puts a typed query at the top (blank queries are ignored).
+export function recordSearchQuery(viewerId: string, text: string): Promise<void> {
+  const query = normalizeSearchQuery(text);
+  if (!viewerId || !query) return Promise.resolve();
+  return recentSearchQueries.record(viewerId, query);
+}

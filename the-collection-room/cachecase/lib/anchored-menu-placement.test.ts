@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { MENU_GAP, MIN_LIST_HEIGHT, placeAnchoredMenu } from './anchored-menu-placement.ts';
+import { MENU_GAP, MIN_LIST_HEIGHT, menuMeasuringLeft, placeAnchoredMenu, placeMenuLeft } from './anchored-menu-placement.ts';
 import { floatingBarTop } from './bottom-overlay-layout.ts';
 
 // iPhone 15-class window: 852pt tall, 34pt home indicator, header ends ~110.
@@ -92,4 +92,46 @@ test('the list keeps a usable minimum in a cramped band', () => {
     maxListHeight: Infinity,
   });
   assert.equal(p.listMaxHeight, MIN_LIST_HEIGHT);
+});
+
+// ── Horizontal ──
+// iPhone SE (375), 16/17 Pro (402) and Pro Max (440) widths; portrait, so no
+// side insets. The Report/Block menu is ~190pt wide ("Report @nextupdate_adm").
+const MENU = 190;
+const left = (anchorX: number, windowWidth: number, menuWidth = MENU, insetLeft = 0, insetRight = 0) =>
+  placeMenuLeft({ anchorX, menuWidth, windowWidth, insetLeft, insetRight, margin: MARGIN });
+
+test('a menu that fits keeps its trigger-aligned left edge', () => {
+  assert.equal(left(16, 402), 16);
+  assert.equal(left(120, 402), 120);
+  assert.equal(left(402 - MARGIN - MENU, 402), 402 - MARGIN - MENU);
+});
+
+test('a right-edge ⋯ menu moves inward to end at the right margin, on every width', () => {
+  for (const width of [375, 402, 440]) {
+    const trigger = width - 8 - 44; // 44pt ⋯ button, 8pt header padding
+    const x = left(trigger, width);
+    assert.equal(x + MENU, width - MARGIN);
+    assert.ok(x >= MARGIN);
+  }
+});
+
+test('side safe-area insets (landscape) are respected', () => {
+  const x = left(800, 852, MENU, 59, 59);
+  assert.equal(x + MENU, 852 - 59 - MARGIN);
+});
+
+test('a menu wider than the safe width stops at the left margin', () => {
+  assert.equal(left(300, 375, 400), MARGIN);
+});
+
+test('a wide field menu already left of the margin is never pushed right', () => {
+  // A full-width field at x=12 whose right edge passes the margin.
+  assert.equal(left(12, 402, 378), 12);
+});
+
+test('measuring happens with the whole safe width available', () => {
+  assert.equal(menuMeasuringLeft(350, 0, MARGIN), MARGIN);
+  assert.equal(menuMeasuringLeft(8, 0, MARGIN), 8);
+  assert.equal(menuMeasuringLeft(700, 59, MARGIN), 59 + MARGIN);
 });

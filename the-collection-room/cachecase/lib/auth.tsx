@@ -16,7 +16,7 @@ import {
 import { purgeOwnProfileCache, readOwnProfileCache } from './own-profile-cache';
 import { supabase } from './supabase';
 import { clearInboxSnapshot } from './dm-inbox';
-import { recentSearches } from './recent-searches';
+import { recentSearches, recentSearchQueries } from './recent-searches';
 import { clearVisitedProfiles } from './visited-profile-cache';
 
 // ── Password recovery (email code) ──────────────────────────────────────────
@@ -150,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Search's recent searches — in-memory mirror only; each account's
       // persisted list stays keyed to that account.
       recentSearches.clearMemory();
+      recentSearchQueries.clearMemory();
       // Messages tab warm-up snapshot (memory only, keyed by user id).
       clearInboxSnapshot();
     }

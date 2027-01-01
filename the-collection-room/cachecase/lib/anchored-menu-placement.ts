@@ -56,3 +56,34 @@ export function placeAnchoredMenu(input: MenuPlacementInput): MenuPlacement {
     listMaxHeight: Math.min(maxListHeight, Math.max(MIN_LIST_HEIGHT, space - chrome)),
   };
 }
+
+// ── Horizontal ───────────────────────────────────────────────────────────
+// Window x of a left-aligned ('start') menu's left edge. It lines up with
+// its trigger's left edge; when that would run the menu (its measured width)
+// past the right safe edge + margin (a trigger near the right of the screen,
+// e.g. a header's ⋯ button) it moves left just enough to fit. It is never
+// pushed further left than the left safe edge + margin, or than its trigger
+// if that already sits nearer the edge. A menu that already fits is
+// unchanged.
+export type MenuLeftInput = {
+  anchorX: number;
+  menuWidth: number;
+  windowWidth: number;
+  insetLeft: number;
+  insetRight: number;
+  margin: number;
+};
+
+export function placeMenuLeft({ anchorX, menuWidth, windowWidth, insetLeft, insetRight, margin }: MenuLeftInput): number {
+  const rightLimit = windowWidth - insetRight - margin;
+  if (anchorX + menuWidth <= rightLimit) return anchorX;
+  const leftLimit = Math.min(anchorX, insetLeft + margin);
+  return Math.max(leftLimit, rightLimit - menuWidth);
+}
+
+// Where a 'start' menu is laid out for the one hidden frame in which its
+// width is measured: far enough left that it has the whole safe width to
+// size itself in (at its trigger when that is already further left).
+export function menuMeasuringLeft(anchorX: number, insetLeft: number, margin: number): number {
+  return Math.min(anchorX, insetLeft + margin);
+}

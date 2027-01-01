@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { type EdgeInsets, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { placeAnchoredMenu } from '@/lib/anchored-menu-placement';
+import { menuMeasuringLeft, placeAnchoredMenu, placeMenuLeft } from '@/lib/anchored-menu-placement';
 import { floatingBarTop } from '@/lib/bottom-overlay-layout';
 
 import { PV2 } from './profile-v2-theme';
@@ -131,13 +131,17 @@ const HOSTED_TOP_MARGIN = 8;
 
 // Horizontal placement within a container `containerWidth` wide whose left
 // edge is at window x `originX`. 'end' sets `right` (the trigger's right
-// edge), kept at least SCREEN_MARGIN inside the safe area; either way the
-// menu is capped to the safe width, so it can never be wider than the screen.
+// edge), kept at least SCREEN_MARGIN inside the safe area, and caps the menu
+// to the safe width. 'start' sets `left` (the trigger's left edge), moved
+// inward when the menu's measured width (`menuWidth`, 0 until measured)
+// would run it past the right safe edge — so a menu under a right-edge
+// trigger opens leftward instead of off-screen (lib/anchored-menu-placement.ts).
 function horizontalPlacement(
   anchor: AnchorRect,
   align: 'start' | 'end',
   windowWidth: number,
   insets: EdgeInsets,
+  menuWidth: number,
   originX = 0,
   containerWidth = windowWidth,
 ): ViewStyle {
@@ -147,7 +151,18 @@ function horizontalPlacement(
     const right = rightInWindow - (windowWidth - (originX + containerWidth));
     return { right, minWidth: Math.min(anchor.width, maxWidth), maxWidth };
   }
-  return { left: anchor.x - originX, minWidth: anchor.width };
+  const leftInWindow =
+    menuWidth > 0
+      ? placeMenuLeft({
+          anchorX: anchor.x,
+          menuWidth,
+          windowWidth,
+          insetLeft: insets.left,
+          insetRight: insets.right,
+          margin: SCREEN_MARGIN,
+        })
+      : menuMeasuringLeft(anchor.x, insets.left, SCREEN_MARGIN);
+  return { left: leftInWindow - originX, minWidth: anchor.width };
 }
 
 // The tallest a scrollable menu's list gets: just over half the safe-area
@@ -211,6 +226,10 @@ function ModalAnchoredMenu({
   // always shown at full height — never squeezed into the space left under
   // the trigger — and placed once measured.
   const [menuHeight, setMenuHeight] = useState(0);
+  // The menu's width, measured for the current opening (a new anchor each
+  // time the menu opens — its labels may have changed since).
+  const [measuredWidth, setMeasuredWidth] = useState<{ anchor: AnchorRect; width: number } | null>(null);
+  const menuWidth = measuredWidth && measuredWidth.anchor === anchor ? measuredWidth.width : 0;
 
   const below = anchor ? anchor.y + anchor.height + 6 : 0;
   const bottomLimit = windowHeight - insets.bottom - SCREEN_MARGIN;
@@ -240,17 +259,18 @@ function ModalAnchoredMenu({
         {anchor && (
           <View
             onLayout={(e) => {
-              const height = e.nativeEvent.layout.height;
+              const { height, width } = e.nativeEvent.layout;
               setMenuHeight((prev) => (prev === height ? prev : height));
+              setMeasuredWidth((prev) => (prev && prev.anchor === anchor && prev.width === width ? prev : { anchor, width }));
             }}
             style={[
               styles.menu,
               scrollable && styles.menuScrollable,
               position,
-              horizontalPlacement(anchor, align, windowWidth, insets),
+              horizontalPlacement(anchor, align, windowWidth, insets, menuWidth),
               // Hidden for the single frame before it is measured, so it
               // never flashes in the wrong place.
-              menuHeight === 0 && styles.menuMeasuring,
+              (menuHeight === 0 || menuWidth === 0) && styles.menuMeasuring,
             ]}>
             {scrollable ? (
               <MenuScrollList
@@ -526,6 +546,7 @@ function HostedMenuBox({
   // The options' full height (unconstrained) and the menu box's drawn height.
   const [contentHeight, setContentHeight] = useState(0);
   const [menuHeight, setMenuHeight] = useState(0);
+  const [menuWidth, setMenuWidth] = useState(0);
   const measuredFor = useRef<AnchorRect | null>(null);
 
   // Re-measure the layer and the visible page top whenever the menu
@@ -537,7 +558,7 @@ function HostedMenuBox({
     store.measureHostTop(setHostTop);
   }, [anchor, layerRef, store]);
 
-  const ready = !!layerOrigin && hostTop !== null && contentHeight > 0 && menuHeight > 0;
+  const ready = !!layerOrigin && hostTop !== null && contentHeight > 0 && menuHeight > 0 && menuWidth > 0;
 
   // The visible band the menu may use (window coordinates): under the header,
   // above the floating tab bar, and within the scroll content it's drawn in.
@@ -569,6 +590,7 @@ function HostedMenuBox({
     entry.align,
     windowWidth,
     insets,
+    menuWidth,
     origin.x,
     layerWidth > 0 ? layerWidth : windowWidth,
   );
@@ -577,8 +599,9 @@ function HostedMenuBox({
     <View
       ref={(node) => store.setBox(id, node)}
       onLayout={(e) => {
-        const height = e.nativeEvent.layout.height;
+        const { height, width } = e.nativeEvent.layout;
         setMenuHeight((prev) => (prev === height ? prev : height));
+        setMenuWidth((prev) => (prev === width ? prev : width));
       }}
       style={[
         styles.menu,

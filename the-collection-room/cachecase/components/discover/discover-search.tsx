@@ -56,11 +56,18 @@ import {
 import { COMPACT_IMAGE_TIER } from '@/lib/image-tiers';
 import { itemImageCacheKey } from '@/lib/private-image-cache-key';
 import { navigateToProfile } from '@/lib/profile-navigation';
-import { type RecentSearch, recentSearches, recentSearchKey } from '@/lib/recent-searches';
+import {
+  type RecentSearch,
+  recentSearches,
+  recentSearchKey,
+  recentSearchQueries,
+  recordSearchQuery,
+} from '@/lib/recent-searches';
 import { AT_TOP_THRESHOLD, type ScrollToTopHandle } from '@/lib/scroll-to-top';
 import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 
-// Home → Search. The landing page: category pills (display only for now),
+// Home → Search. The landing page: the account's recent search queries as
+// bubbles (lib/recent-search-queries.ts — tapping one runs that search),
 // a featured collection, and an Explore grid of other collectors' public
 // items in a stable, server-side shuffled order (lib/discover-query.ts).
 //
@@ -79,10 +86,6 @@ const EXPLORE_PAGE_SIZE = 30;
 // Per-category limits: the "All" overview, and a single category.
 const ALL_LIMITS = { collectors: 3, collections: 3, items: 9 } as const;
 const FILTER_LIMITS = { collectors: 30, collections: 30, items: 40 } as const;
-
-// Landing-page category pills. Display only: category browsing has no
-// backend yet, so they are not buttons.
-const CATEGORY_PILLS = ['Sports Cards', 'Comics', 'Pokémon', 'Wrestling'] as const;
 
 // Full-width landscape featured card, edge to edge.
 const FEATURED_HEIGHT = Math.round(Dimensions.get('window').width / 1.75);
@@ -337,6 +340,26 @@ export function DiscoverSearch({
   const recentState = recents && recents.viewer === currentUserId ? recents : null;
   const recentList = recentState && 'list' in recentState ? recentState.list : null;
 
+  // Typed queries for the landing page's bubbles, most recent first. Kept
+  // current (a new search, Clear all, an account change) for this viewer only.
+  const [queryHistory, setQueryHistory] = useState<{ viewer: string; list: string[] } | null>(null);
+  useEffect(() => {
+    if (!currentUserId) return;
+    const viewer = currentUserId;
+    let live = true;
+    const show = () =>
+      recentSearchQueries.load(viewer).then((list) => {
+        if (live) setQueryHistory({ viewer, list });
+      });
+    void show();
+    const unsubscribe = recentSearchQueries.subscribe(() => void show());
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [currentUserId]);
+  const recentQueries = queryHistory && queryHistory.viewer === currentUserId ? queryHistory.list : [];
+
   const onExploreEnd = () => {
     if (exploreInFlight.current || !explore.cursor || explore.cursor.done) return;
     setExploreBusy('more');
@@ -392,8 +415,10 @@ export function DiscoverSearch({
     router.push({ pathname: '/collection/[folderId]', params: { folderId: folder.id, title: folder.name } });
 
   // Opening something from search mode puts it at the top of Recent.
+  // Opening a search result also keeps the query that found it.
   const openFromSearch = (entry: RecentSearch) => {
     if (!currentUserId) return;
+    if (searching) void recordSearchQuery(currentUserId, rawTerm);
     void recentSearches.record(currentUserId, entry);
     if (entry.kind === 'collector') navigateToProfile(router, currentUserId, entry.id, entry.username);
     else if (entry.kind === 'item') openItem(entry.id);
@@ -426,7 +451,14 @@ export function DiscoverSearch({
     const viewer = currentUserId;
     Alert.alert('Clear recent searches?', 'This only clears them on this device.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Clear all', style: 'destructive', onPress: () => void recentSearches.clear(viewer) },
+      {
+        text: 'Clear all',
+        style: 'destructive',
+        onPress: () => {
+          void recentSearches.clear(viewer);
+          void recentSearchQueries.clear(viewer);
+        },
+      },
     ]);
   };
 
@@ -481,7 +513,42 @@ export function DiscoverSearch({
     setQuery(value);
   };
 
+  // A recent-query bubble: fills the field and enters search mode, where the
+  // same live search as typing runs it (keyboard left down so the results
+  // show in full); the query moves to the front of the bubbles.
+  const runRecentQuery = (value: string) => {
+    changeQuery(value);
+    setFocused(true);
+    if (currentUserId) void recordSearchQuery(currentUserId, value);
+  };
+
   // ── Render ──────────────────────────────────────────────────────────────
+  // The recent-query bubbles: on the landing page, and under Recent in
+  // search mode. Nothing at all without search history.
+  const queryBubbles =
+    recentQueries.length > 0 ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.categoryRow}
+        testID="discover-recent-queries">
+        {recentQueries.map((text) => (
+          <TouchableOpacity
+            key={text}
+            style={styles.categoryPill}
+            onPress={() => runRecentQuery(text)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`Search for ${text}`}
+            testID="discover-recent-query">
+            <Text style={styles.categoryText} numberOfLines={1}>
+              {text}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+    ) : null;
   const controls = (
     <View style={styles.controls}>
       <View style={styles.searchRow}>
@@ -492,6 +559,11 @@ export function DiscoverSearch({
             value={query}
             onChangeText={changeQuery}
             onFocus={() => setFocused(true)}
+            // The submitted text itself: the field's state can trail the
+            // last keystroke by a render.
+            onSubmitEditing={(e) =>
+              currentUserId && void recordSearchQuery(currentUserId, e.nativeEvent.text.slice(0, SEARCH_MAX_LENGTH))
+            }
             placeholder="Search collectibles"
             placeholderTextColor={PV2.textTertiary}
             style={styles.searchInput}
@@ -559,19 +631,7 @@ export function DiscoverSearch({
         </View>
         ) : null
       ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.categoryRow}
-          testID="discover-categories">
-          {CATEGORY_PILLS.map((label) => (
-            <View key={label} style={styles.categoryPill}>
-              <Text style={styles.categoryText} numberOfLines={1}>
-                {label}
-              </Text>
-            </View>
-          ))}
-        </ScrollView>
+        queryBubbles
       )}
     </View>
   );
@@ -671,7 +731,7 @@ export function DiscoverSearch({
           ListHeaderComponent={
             <>
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-              {recentList.length > 0 && (
+              {(recentList.length > 0 || recentQueries.length > 0) && (
                 <View style={styles.sectionHeader}>
                   <Text style={styles.sectionTitle}>Recent</Text>
                   <TouchableOpacity onPress={clearRecents} hitSlop={8} accessibilityRole="button" testID="discover-recent-clear">
@@ -679,12 +739,15 @@ export function DiscoverSearch({
                   </TouchableOpacity>
                 </View>
               )}
+              {queryBubbles ? <View style={styles.recentQueries}>{queryBubbles}</View> : null}
             </>
           }
           ListEmptyComponent={
-            <View style={styles.recentEmpty}>
-              <Text style={styles.emptyBody}>No recent searches</Text>
-            </View>
+            recentQueries.length > 0 ? null : (
+              <View style={styles.recentEmpty}>
+                <Text style={styles.emptyBody}>No recent searches</Text>
+              </View>
+            )
           }
           renderItem={({ item: entry }) => {
             const key = recentSearchKey(entry);
@@ -976,6 +1039,7 @@ const styles = StyleSheet.create({
   focusedLayer: { ...StyleSheet.absoluteFill, backgroundColor: PV2.bg },
   notice: { color: PV2.textSecondary, fontSize: 13, paddingHorizontal: 16, paddingTop: 10 },
   recentEmpty: { paddingVertical: 32, alignItems: 'center' },
+  recentQueries: { paddingTop: 4, paddingBottom: 8 },
   recentRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
   recentThumb: {
     width: 48,
@@ -991,6 +1055,7 @@ const styles = StyleSheet.create({
   categoryRow: { gap: 10, paddingHorizontal: 12 },
   categoryPill: {
     height: 40,
+    maxWidth: 240,
     paddingHorizontal: 18,
     borderRadius: 20,
     borderWidth: 1,
