@@ -25,6 +25,13 @@ const folders = new Map<string, FolderPrivacy>([
 test('placedItem uses the collection position as sort_order and keeps everything else', () => {
   const item = { id: 'i', folder_id: 'home', sort_order: 7, title: 't' };
   assert.deepEqual(placedItem({ sort_order: 2, item }), { id: 'i', folder_id: 'home', sort_order: 2, title: 't' });
+  assert.deepEqual(placedItem({ sort_order: 2, created_at: '2026-12-31T10:00:00Z', item }), {
+    id: 'i',
+    folder_id: 'home',
+    sort_order: 2,
+    title: 't',
+    added_to_collection_at: '2026-12-31T10:00:00Z',
+  });
   assert.equal(item.sort_order, 7, 'the source row is not mutated');
 });
 

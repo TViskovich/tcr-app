@@ -23,6 +23,8 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -40,6 +42,8 @@ import { EngagementRail, type EngagementRailAction } from '@/components/engageme
 import { ShareSheet } from '@/components/share/share-sheet';
 import { FolderCoverAdjuster } from '@/components/collection/folder-cover-adjuster';
 import { FolderCoverImage } from '@/components/collection/folder-cover-image';
+import { ArtworkReflectionBelow, ItemArtworkHeaderReflection } from '@/components/item-detail/item-artwork-reflection';
+import { ItemPanelGlowBorder } from '@/components/item-detail/item-panel-glow-border';
 import { getNestedFolderTileImage } from '@/components/collection/nested-folder-tile-image';
 import { FolderCoverItemPicker } from '@/components/collection/folder-cover-item-picker';
 import { FolderCoverMenu } from '@/components/collection/folder-cover-menu';
@@ -99,16 +103,14 @@ import { clearPreviousShareImages, prepareFolderShareImage } from '@/lib/share/s
 import { shareElsewhere } from '@/lib/share/share-target';
 import { fetchPlacementCounts, removeItemsFromCollection } from '@/lib/collection-memberships';
 import {
-  availableFacets,
   COLLECTION_DISPLAY_OPTIONS,
+  COLLECTION_ITEM_FILTERS,
   displayModeLabel,
-  filterItemsByFacet,
-  ITEM_FACET_LABELS,
-  sortItemsForDisplay,
+  itemsForDisplay,
   type CollectionDisplayMode,
-  type ItemFacet,
+  type CollectionItemFilter,
 } from '@/lib/collection-display';
-import { fetchItemFacets, fetchItemViewCounts } from '@/lib/collection-item-facets';
+import { fetchItemViewCounts } from '@/lib/collection-item-view-counts';
 import { VIEW_TRACKING_SINCE } from '@/lib/item-views';
 import { itemsOnlyInOneCollection } from '@/lib/collection-membership-rules';
 import { supabase } from '@/lib/supabase';
@@ -153,6 +155,25 @@ type OwnerProfile = {
 // formula and stays correct if page padding is ever reintroduced.
 const CARD_NUM_COLUMNS = 3;
 const GRID_PAGE_PADDING = 0;
+// How far below the cover its artwork reflection reaches.
+const COVER_REFLECTION_BELOW_HEIGHT = 200;
+// Over how much scrolling (pt) the sticky filter row's background fades in
+// before it pins.
+const STICKY_BAR_SOLID_FADE = 48;
+// The filter row is a panel with rounded top corners laid over the cover's
+// bottom edge — Item Detail's information panel's radius and overlap
+// (app/item/[id].tsx INFO_PANEL_RADIUS / INFO_PANEL_OVERLAP).
+const FILTER_PANEL_RADIUS = 30;
+const FILTER_PANEL_OVERLAP = 28;
+// The panel's illuminated outline fades out down its sides within about
+// the filter row's own height (no outline along the bottom).
+const FILTER_PANEL_SIDE_FADE = 44;
+// Pinned, the panel's corners show the header's artwork band (not the grid
+// scrolling under them); it fades in over the last few points before the
+// pin, when the cover has all but gone under the header.
+const FILTER_PANEL_CORNER_FADE = 8;
+// The cover overlay's own bottom inset (raised by the overlap above it).
+const COVER_OVERLAY_PADDING_BOTTOM = 6;
 const GRID_GAP = 1;
 // 0 — square, 90-degree tile corners, matching Instagram's own profile
 // grid. Distinct from the shared PREVIEW_CARD_RADIUS (12, used by the
@@ -890,7 +911,7 @@ export default function CollectionFolderScreen() {
     // Reordering arranges the saved (Feature) order, so show that order,
     // unfiltered, once it's done.
     setDisplayMode('feature');
-    setSelectedFacet(null);
+    setItemFilter('all');
     setReorderMode(true);
   }
 
@@ -1298,15 +1319,14 @@ export default function CollectionFolderScreen() {
   const screenTitle = isCardMode ? (activePlayer === NO_PLAYER_KEY ? 'Other' : activePlayer!) : folderTitle;
   const visibleCount = isCardMode ? cardItems.length : items.length;
 
-  // ── Display dropdown + metadata filters (default view only) ───────────
+  // ── Display dropdown + item filters (default view only) ───────────
   // Feature = the owner's saved order (each item's sort_order is its
   // position in THIS collection, linked items included); Collections = the
   // nested collections; A-Z / Most Viewed re-sort a copy, never the saved
-  // order. Filters come from structured item fields (lib/collection-
-  // display.ts) and only list categories that match something here.
+  // order. The filters (All / Newest / Favorites, lib/collection-display.ts)
+  // are the same for every item type and read only the loaded item rows.
   const [displayMode, setDisplayMode] = useState<CollectionDisplayMode>('feature');
-  const [selectedFacet, setSelectedFacet] = useState<ItemFacet | null>(null);
-  const [facetsByItem, setFacetsByItem] = useState<Map<string, Set<ItemFacet>>>(() => new Map());
+  const [itemFilter, setItemFilter] = useState<CollectionItemFilter>('all');
   const [viewCounts, setViewCounts] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error';
     counts: Map<string, number>;
@@ -1318,31 +1338,9 @@ export default function CollectionFolderScreen() {
   if (displayStateFor !== folderId) {
     setDisplayStateFor(folderId);
     setDisplayMode('feature');
-    setSelectedFacet(null);
-    setFacetsByItem(new Map());
+    setItemFilter('all');
     setViewCounts({ status: 'idle', counts: new Map() });
   }
-
-  // Re-read whenever the item list is reloaded (focus, edits), so a changed
-  // grade or edition shows up. Sports cards need no request at all.
-  useEffect(() => {
-    if (isCardMode || items.length === 0) return;
-    let cancelled = false;
-    fetchItemFacets(items).then(
-      (map) => {
-        if (!cancelled) setFacetsByItem(map);
-      },
-      (e) => {
-        // No filters rather than wrong ones.
-        if (cancelled) return;
-        console.warn('[CollectionFolderScreen] item filters unavailable:', e instanceof Error ? e.message : e);
-        setFacetsByItem(new Map());
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [isCardMode, items]);
 
   // Recorded view totals, read only while Most Viewed is chosen (reading
   // never records a view).
@@ -1375,22 +1373,15 @@ export default function CollectionFolderScreen() {
     setViewCountsAttempt((n) => n + 1);
   }
 
-  const facetList = useMemo(
-    () => (isCardMode ? [] : availableFacets(items.map((i) => i.id), facetsByItem)),
-    [isCardMode, items, facetsByItem],
-  );
-  // A filter whose last matching item went away simply clears.
-  const activeFacet = selectedFacet && facetList.includes(selectedFacet) ? selectedFacet : null;
-  // Item filters never appear to apply to nested collections.
-  const showFacetRow = !isCardMode && displayMode !== 'collections' && facetList.length > 0;
+  // Item filters never appear to apply to nested collections (Collections
+  // mode hides the pills), and Search (which replaces the pill row) looks
+  // through every item.
+  const showFilterRow = !isCardMode && displayMode !== 'collections';
+  const activeFilter: CollectionItemFilter =
+    isCardMode || searchVisible || displayMode === 'collections' ? 'all' : itemFilter;
   const displayItems = useMemo(
-    () =>
-      sortItemsForDisplay(
-        filterItemsByFacet(filteredCardItems, displayMode === 'collections' ? null : activeFacet, facetsByItem),
-        displayMode,
-        viewCounts.counts,
-      ),
-    [filteredCardItems, displayMode, activeFacet, facetsByItem, viewCounts.counts],
+    () => itemsForDisplay(filteredCardItems, activeFilter, displayMode, viewCounts.counts),
+    [filteredCardItems, activeFilter, displayMode, viewCounts.counts],
   );
   const displayMenu = useAnchoredMenu();
 
@@ -1775,7 +1766,7 @@ export default function CollectionFolderScreen() {
     }
     // Feature with no filter: the grid exactly as before (items in saved
     // order, nested collections interleaved).
-    if (displayMode === 'feature' && !activeFacet) {
+    if (displayMode === 'feature' && activeFilter === 'all') {
       const combined: CollectionGridEntry[] = [
         ...childFolders.map((folder) => ({ kind: 'folder' as const, folder })),
         ...filteredCardItems.map((item) => ({ kind: 'item' as const, item })),
@@ -1784,7 +1775,7 @@ export default function CollectionFolderScreen() {
     }
     // A filter, A-Z or Most Viewed: items only.
     return displayItems.map((item) => ({ kind: 'item' as const, item }));
-  }, [isCardMode, childFolders, filteredCardItems, displayMode, activeFacet, displayItems]);
+  }, [isCardMode, childFolders, filteredCardItems, displayMode, activeFilter, displayItems]);
 
   // Default (non-card-mode) grid only — see FolderGridRow's own comment.
   // Chunked once here (not inside renderItem) so identical chunking logic
@@ -1833,8 +1824,34 @@ export default function CollectionFolderScreen() {
   const gridContentHeightRef = useRef(0);
   const gridListFrameRef = useRef({ top: 0, height: 0 });
   const stickyBarHeightRef = useRef(0);
+  // The default grid's scroll offset and where its sticky filter row sits
+  // in the list (the cover/header block's height), on the UI thread: the
+  // filter row is see-through at rest (over the cover's reflection) and
+  // turns solid as it reaches its pinned position.
+  const gridScrollY = useSharedValue(0);
+  const stickyRowTop = useSharedValue(0);
+  const stickyBarBgStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      gridScrollY.value,
+      [stickyRowTop.value - STICKY_BAR_SOLID_FADE, stickyRowTop.value],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+  }));
+  const stickyBarCornersStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      gridScrollY.value,
+      [stickyRowTop.value - FILTER_PANEL_CORNER_FADE, stickyRowTop.value],
+      [0, 1],
+      Extrapolation.CLAMP,
+    ),
+  }));
+  // The default-grid header row's height, for lining its artwork band up
+  // with the cover's top edge.
+  const [headerRowHeight, setHeaderRowHeight] = useState(0);
   function handleGridScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
     gridScrollYRef.current = e.nativeEvent.contentOffset.y;
+    gridScrollY.value = e.nativeEvent.contentOffset.y;
     navbarOnScroll(e);
   }
   const reorderAutoScroll: ReorderGridAutoScroll = {
@@ -1973,7 +1990,26 @@ export default function CollectionFolderScreen() {
   // breaking stickyHeaderIndices={[1]}, which assumes this occupies index 0.
   function renderFolderListHeader() {
     return (
-      <>
+      // Measured outside the overlap: its height is exactly where the
+      // filter panel sits (and pins) in the list.
+      <View
+        onLayout={(e) => {
+          stickyRowTop.value = e.nativeEvent.layout.height;
+        }}>
+      <View style={filterPanelOverlap > 0 && { marginBottom: -filterPanelOverlap }}>
+        {/* The cover's colours continuing below it, behind the (see-through
+            at rest) filter row. Before the cover, so the cover hides its
+            bleed — unless the filter panel overlaps the cover (below). */}
+        {showCoverReflection && filterPanelOverlap === 0 && (
+          <ArtworkReflectionBelow
+            uri={coverSource!.uri}
+            cacheKey={coverSource!.cacheKey}
+            width={windowWidth}
+            top={windowWidth / FOLDER_COVER_ASPECT_RATIO}
+            height={COVER_REFLECTION_BELOW_HEIGHT}
+            artworkAspectRatio={FOLDER_COVER_ASPECT_RATIO}
+          />
+        )}
         {/* Square cover with the collection's title, description, counts
             and Like/Comment/Share over its lower part — purely a display
             surface (cover changes go through Edit Folder → Change Cover).
@@ -1990,27 +2026,11 @@ export default function CollectionFolderScreen() {
                 again once the key could be built. The id check keeps a
                 previous folder's row (same screen instance, new route id)
                 from ever keying this folder's cover. */}
-            {folder?.id === folderId && (coverUrl || coverPreviewPeek) && (
+            {coverSource && (
               <FolderCoverImage
                 // Detail URL once signed; until then the cached preview.
-                uri={coverUrl ?? coverPreviewPeek!.url}
-                cacheKey={
-                  !folder
-                    ? undefined
-                    : coverUrl
-                      ? folderCoverCacheKey(
-                          identity,
-                          folder,
-                          coverHeroServedTiers.get(folder.id) ?? FOLDER_HEADER_COVER_TIER,
-                          coverHeroTokens.get(folder.id),
-                        )
-                      : folderCoverCacheKey(
-                          identity,
-                          folder,
-                          coverPreviewPeek!.servedTier ?? COMPACT_IMAGE_TIER,
-                          coverPreviewPeek!.token,
-                        )
-                }
+                uri={coverSource.uri}
+                cacheKey={coverSource.cacheKey}
                 // While the detail bytes download, keep showing the preview.
                 placeholder={
                   coverUrl && coverPreviewPeek && folder
@@ -2041,7 +2061,12 @@ export default function CollectionFolderScreen() {
             />
             {/* Details on the left, the engagement rail on the right, bottom
                 aligned — the rail rises with a longer title/description. */}
-            <View style={styles.coverHeroOverlay}>
+            {/* Raised clear of the filter panel laid over the cover's bottom. */}
+            <View
+              style={[
+                styles.coverHeroOverlay,
+                filterPanelOverlap > 0 && { paddingBottom: COVER_OVERLAY_PADDING_BOTTOM + filterPanelOverlap },
+              ]}>
               <View style={styles.coverHeroInfo}>{renderFolderInfo(true)}</View>
               <EngagementRail
                 actions={folderRailActions({
@@ -2064,7 +2089,23 @@ export default function CollectionFolderScreen() {
             <Text style={styles.folderDescriptionToggle}>Show less</Text>
           </Pressable>
         )}
-      </>
+        {/* The filter panel's rounded top over the cover's bottom edge: the
+            cover's reflection, drawn over the cover from the panel's top
+            down. The panel itself (the sticky row) is see-through at rest. */}
+        {showCoverReflection && filterPanelOverlap > 0 && (
+          <ArtworkReflectionBelow
+            uri={coverSource!.uri}
+            cacheKey={coverSource!.cacheKey}
+            width={windowWidth}
+            top={windowWidth / FOLDER_COVER_ASPECT_RATIO}
+            height={COVER_REFLECTION_BELOW_HEIGHT}
+            artworkAspectRatio={FOLDER_COVER_ASPECT_RATIO}
+            overlap={filterPanelOverlap}
+            radius={FILTER_PANEL_RADIUS}
+          />
+        )}
+      </View>
+      </View>
     );
   }
 
@@ -2197,28 +2238,54 @@ export default function CollectionFolderScreen() {
     const controlsDisabled = selectMode;
     return (
       <View style={styles.folderStickyBar}>
+        {/* The bar's background: clear at rest (the cover's reflection shows
+            through), solid by the time it pins, so the grid never shows
+            through it while pinned. */}
+        {/* Pinned, the rounded corners show the header's artwork band
+            continuing below it (the header's own bleed), not the grid. */}
+        <Animated.View pointerEvents="none" style={[styles.folderStickyBarCorners, stickyBarCornersStyle]}>
+          {showCoverReflection && headerRowHeight > 0 ? (
+            <View style={[styles.folderStickyBarCornersBand, { top: -headerRowHeight, height: headerRowHeight }]}>
+              <ItemArtworkHeaderReflection
+                uri={coverSource!.uri}
+                cacheKey={coverSource!.cacheKey}
+                width={windowWidth}
+                heroTop={headerRowHeight}
+                headerBottom={headerRowHeight}
+                artworkAspectRatio={FOLDER_COVER_ASPECT_RATIO}
+              />
+            </View>
+          ) : null}
+        </Animated.View>
+        <Animated.View pointerEvents="none" style={[styles.folderStickyBarBg, stickyBarBgStyle]} />
+        {/* Item Detail's illuminated outline along the rounded top. */}
+        <ItemPanelGlowBorder
+          width={windowWidth}
+          radius={FILTER_PANEL_RADIUS}
+          sideFadeHeight={FILTER_PANEL_SIDE_FADE}
+        />
         <View style={[styles.displayControlsRow, controlsDisabled && styles.displayControlsDisabled]}>
-          {showFacetRow ? (
+          {showFilterRow ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               style={styles.facetScroll}
               contentContainerStyle={styles.facetRow}
               accessibilityRole="tablist">
-              {[null, ...facetList].map((facet) => {
-                const selected = facet === activeFacet;
-                const label = facet ? ITEM_FACET_LABELS[facet] : 'All';
+              {COLLECTION_ITEM_FILTERS.map(({ value, label }) => {
+                const selected = value === activeFilter;
                 return (
                   <Pressable
-                    key={facet ?? 'all'}
-                    // Tapping the selected filter again clears it.
-                    onPress={() => setSelectedFacet(facet === activeFacet ? null : facet)}
+                    key={value}
+                    // One at a time; tapping the selected filter again
+                    // returns to All.
+                    onPress={() => setItemFilter(selected ? 'all' : value)}
                     disabled={controlsDisabled}
                     style={[styles.facetPill, selected && styles.facetPillSelected]}
                     accessibilityRole="tab"
                     accessibilityState={{ selected, disabled: controlsDisabled }}
-                    accessibilityLabel={facet ? `Filter: ${label}` : 'Show all items'}
-                    testID={`collection-filter-${facet ?? 'all'}`}>
+                    accessibilityLabel={value === 'all' ? 'Show all items' : `Filter: ${label}`}
+                    testID={`collection-filter-${value}`}>
                     <Text style={[styles.facetPillText, selected && styles.facetPillTextSelected]}>{label}</Text>
                   </Pressable>
                 );
@@ -2550,7 +2617,16 @@ export default function CollectionFolderScreen() {
   // While the metadata search is still answering, "No matches" would be
   // premature — say it's searching instead.
   const emptyStateContent =
-    !isCardMode && displayMode === 'collections' ? (
+    !isCardMode && activeFilter === 'favorites' ? (
+      <View style={styles.emptyWrap}>
+        <Text style={styles.emptyTitle}>No favorites yet</Text>
+        <Text style={styles.emptyBody}>
+          {isOwner
+            ? 'Tap the star on an item to add it to your Favorites.'
+            : 'This collector hasn’t marked any favorites in this collection.'}
+        </Text>
+      </View>
+    ) : !isCardMode && displayMode === 'collections' ? (
       <View style={styles.emptyWrap}>
         <Text style={styles.emptyTitle}>No collections inside</Text>
         <Text style={styles.emptyBody}>
@@ -2584,6 +2660,44 @@ export default function CollectionFolderScreen() {
         )}
       </View>
     );
+
+  // The cover image as the hero shows it: the detail URL once signed, until
+  // then the cached preview, each under its stable cacheKey. Shared by the
+  // cover itself and its artwork reflections (same bytes, no extra download).
+  // The id check keeps a previous folder's row (same screen instance, new
+  // route id) from ever keying this folder's cover.
+  const coverSource: { uri: string; cacheKey?: string } | null =
+    folder && folder.id === folderId && (coverUrl || coverPreviewPeek)
+      ? coverUrl
+        ? {
+            uri: coverUrl,
+            cacheKey: folderCoverCacheKey(
+              identity,
+              folder,
+              coverHeroServedTiers.get(folder.id) ?? FOLDER_HEADER_COVER_TIER,
+              coverHeroTokens.get(folder.id),
+            ),
+          }
+        : {
+            uri: coverPreviewPeek!.url,
+            cacheKey: folderCoverCacheKey(
+              identity,
+              folder,
+              coverPreviewPeek!.servedTier ?? COMPACT_IMAGE_TIER,
+              coverPreviewPeek!.token,
+            ),
+          }
+      : null;
+  // Browse view with a cover: the header and the area under the cover take
+  // on the cover's colours.
+  const showCoverReflection = !!coverSource && showCoverHero && !searchLayout;
+  // The filter panel (the sticky row, when it has controls) overlaps the
+  // cover's bottom edge. Not while the long description is open below the
+  // cover (the panel would cover its text).
+  const showFilterPanel =
+    !searchLayout && !reorderMode && !moveListMode && (items.length > 0 || childFolders.length > 0);
+  const filterPanelOverlap =
+    showFilterPanel && showCoverReflection && !descriptionExpanded ? FILTER_PANEL_OVERLAP : 0;
 
   return (
     <>
@@ -2710,7 +2824,23 @@ export default function CollectionFolderScreen() {
           </>
         ) : (
           <>
-            <View style={[styles.headerTop, { paddingTop: insets.top + 10 }]}>
+            <View
+              style={[styles.headerTop, { paddingTop: insets.top + 10 }]}
+              onLayout={(e) => setHeaderRowHeight(e.nativeEvent.layout.height)}>
+              {/* The cover's colours, blurred and mirrored above it, behind
+                  the navigation row. Clipped to the row. */}
+              {showCoverReflection && headerRowHeight > 0 && (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.headerReflectionClip]}>
+                  <ItemArtworkHeaderReflection
+                    uri={coverSource!.uri}
+                    cacheKey={coverSource!.cacheKey}
+                    width={windowWidth}
+                    heroTop={headerRowHeight}
+                    headerBottom={headerRowHeight}
+                    artworkAspectRatio={FOLDER_COVER_ASPECT_RATIO}
+                  />
+                </View>
+              )}
               {reorderMode ? (
                 // Disabled mid-save (it would abandon it) and while a card is
                 // lifted (a second finger can't end the mode mid-drag).
@@ -3316,6 +3446,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  headerReflectionClip: {
+    overflow: 'hidden',
+  },
   iconBtn: {
     width: 36,
     height: 36,
@@ -3630,7 +3763,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingLeft: 14,
     paddingRight: 6,
-    paddingBottom: 6,
+    paddingBottom: COVER_OVERLAY_PADDING_BOTTOM,
   },
   coverHeroInfo: {
     flex: 1,
@@ -3725,17 +3858,26 @@ const styles = StyleSheet.create({
   facetPillTextSelected: {
     color: PV2.bg,
   },
+  // The display-mode selector: a dark rounded pill, fixed at the right of
+  // the filter row (never shrinks, so the bubbles scroll beside it).
   displayTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    gap: 6,
     height: 32,
-    paddingLeft: 10,
-    paddingRight: 12,
+    paddingHorizontal: 14,
+    marginLeft: 4,
+    marginRight: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(22,23,30,0.92)',
+    flexShrink: 0,
   },
   displayTriggerText: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
     color: PV2.textPrimary,
   },
   displayMenuItem: {
@@ -3820,8 +3962,36 @@ const styles = StyleSheet.create({
   // itself carries no paddingTop for this same reason (see its own
   // comment).
   folderStickyBar: {
-    backgroundColor: PV2.bg,
     marginBottom: 10,
+  },
+  // folderStickyBar's background (see its render site), reaching down over
+  // the 10pt gap below it like the bar's own background used to.
+  folderStickyBarBg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: -10,
+    backgroundColor: PV2.bg,
+    borderTopLeftRadius: FILTER_PANEL_RADIUS,
+    borderTopRightRadius: FILTER_PANEL_RADIUS,
+  },
+  // Behind the rounded background: only its corners show. The page colour
+  // when there is no cover (the header's own background then).
+  folderStickyBarCorners: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: FILTER_PANEL_RADIUS,
+    overflow: 'hidden',
+    backgroundColor: PV2.bg,
+  },
+  // The header's artwork band, lined up as if continuing below the header.
+  folderStickyBarCornersBand: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
   },
   // The pinned row in the search-focused layout — opaque like
   // folderStickyBar, so results scroll beneath it, with the search bar's own

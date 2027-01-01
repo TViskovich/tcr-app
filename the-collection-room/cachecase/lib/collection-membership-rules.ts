@@ -3,16 +3,20 @@
 
 // One placement with its item embedded. !inner drops placements whose item
 // the caller can't read (RLS), so a listing never shows a hole.
-export const PLACED_ITEM_SELECT = 'sort_order, item:collection_items!inner(*)';
+export const PLACED_ITEM_SELECT = 'sort_order, created_at, item:collection_items!inner(*)';
 
-export type PlacementRow<T> = { sort_order: number; item: T };
+// created_at: when the item was placed in this collection (Newest filter).
+export type PlacementRow<T> = { sort_order: number; created_at?: string; item: T };
 
 // An item as it appears in ONE collection: its sort_order is that
 // collection's position for it (the home position only in its home), so
 // every existing sort-by-sort_order grid, preview and reorder works per
 // collection unchanged. folder_id stays the item's home.
+// added_to_collection_at carries the placement's own date, when the row has it.
 export function placedItem<T extends { sort_order: number }>(row: PlacementRow<T>): T {
-  return { ...row.item, sort_order: row.sort_order };
+  return row.created_at
+    ? { ...row.item, sort_order: row.sort_order, added_to_collection_at: row.created_at }
+    : { ...row.item, sort_order: row.sort_order };
 }
 
 // Active items placed in each collection, counted from placement rows.

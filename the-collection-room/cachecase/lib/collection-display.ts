@@ -1,6 +1,6 @@
-// Collection detail page — display modes and metadata filters. Pure (no app
-// imports) so node --test can run it directly; the data fetching lives in
-// lib/collection-item-facets.ts.
+// Collection detail page — display modes and item filters. Pure (no app
+// imports) so node --test can run it directly; view totals for Most Viewed
+// are fetched in lib/collection-item-view-counts.ts.
 
 // ── Display dropdown ────────────────────────────────────────────────────
 
@@ -59,98 +59,50 @@ export function sortItemsForDisplay<T extends SortableItem>(
   return sorted.sort(compareFeature);
 }
 
-// ── Metadata filters ────────────────────────────────────────────────────
-// Every filter reads a structured field the item forms save — never the
-// title or free-form description. There is no rookie field for any item
-// type, so there is no Rookies filter.
+// ── Item filters ────────────────────────────────────────────────────────
+// Three universal filters, the same for every item type. They never change
+// the saved order (sort_order) — each returns a re-sorted or filtered copy.
 
-export type ItemFacet = 'graded' | 'first_edition' | 'variant' | 'autographed';
+export type CollectionItemFilter = 'all' | 'newest' | 'favorites';
 
-export const ITEM_FACET_ORDER: readonly ItemFacet[] = ['graded', 'first_edition', 'variant', 'autographed'];
+export const COLLECTION_ITEM_FILTERS: readonly { value: CollectionItemFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'favorites', label: 'Favorites' },
+];
 
-export const ITEM_FACET_LABELS: Record<ItemFacet, string> = {
-  graded: 'Graded',
-  first_edition: 'First Editions',
-  variant: 'Variants',
-  autographed: 'Autographed',
+type FilterableItem = SortableItem & {
+  // The owner's Favorite flag (the item's own, so the same in every
+  // collection it is placed in). Missing = not a Favorite.
+  is_favorite?: boolean | null;
+  // When the item was placed in THIS collection (its membership row's
+  // created_at), not when the item was created.
+  added_to_collection_at?: string | null;
 };
 
-// The structured fields each filter reads, per item type. Rows are only
-// present for the item's own type (and only if the viewer can read them).
-export type FacetSource = {
-  item: { item_type: string; grading_company: string | null };
-  pokemon?: { edition: string | null; grading_company: string | null } | null;
-  tradingCard?: { edition: string | null; grading_company: string | null } | null;
-  comic?: { condition_type: string | null; variant_name: string | null; is_signed: boolean | null } | null;
-  other?: {
-    category: string | null;
-    edition: string | null;
-    signature: string | null;
-    graded: boolean | null;
-    variants: unknown;
-  } | null;
-};
-
-const present = (value: string | null | undefined): boolean => !!value && value.trim().length > 0;
-const normalized = (value: string | null | undefined): string => (value ?? '').trim().toLowerCase();
-
-export function facetsForItem(source: FacetSource): Set<ItemFacet> {
-  const facets = new Set<ItemFacet>();
-  const { item, pokemon, tradingCard, comic, other } = source;
-  switch (item.item_type) {
-    case 'sports_card':
-      // Grading Company picker ('-' = none saves NULL).
-      if (present(item.grading_company)) facets.add('graded');
-      break;
-    case 'pokemon':
-      if (present(pokemon?.grading_company)) facets.add('graded');
-      // Edition picker: '1st Edition' | 'Shadowless' | 'Unlimited' | ...
-      if (normalized(pokemon?.edition) === '1st edition') facets.add('first_edition');
-      break;
-    case 'trading_card':
-      if (present(tradingCard?.grading_company)) facets.add('graded');
-      // Free-text "Edition / Variation" — only an exact first-edition value.
-      if (['1st edition', 'first edition'].includes(normalized(tradingCard?.edition))) facets.add('first_edition');
-      break;
-    case 'comic_book':
-      // Condition Type toggle: 'graded' | 'raw'.
-      if (normalized(comic?.condition_type) === 'graded') facets.add('graded');
-      if (present(comic?.variant_name)) facets.add('variant');
-      if (comic?.is_signed === true) facets.add('autographed');
-      break;
-    case 'other':
-      if (other?.category === 'books') {
-        // Edition picker: 'First Edition' | 'Later Edition' | 'Special / Limited Edition'.
-        if (normalized(other.edition) === 'first edition') facets.add('first_edition');
-        // Signature picker: 'Unsigned' | 'Signed' | 'Flat-Signed ...' | 'Inscribed' | ...
-        if (present(other.signature) && normalized(other.signature) !== 'unsigned') facets.add('autographed');
-      } else if (other?.category === 'toys') {
-        if (other.graded === true) facets.add('graded');
-        if (Array.isArray(other.variants) && other.variants.length > 0) facets.add('variant');
-      }
-      break;
-  }
-  return facets;
+// Newest placement first; an item without a placement date sorts last;
+// ties in Feature order.
+function compareNewest(a: FilterableItem, b: FilterableItem): number {
+  const ta = a.added_to_collection_at ? Date.parse(a.added_to_collection_at) : NaN;
+  const tb = b.added_to_collection_at ? Date.parse(b.added_to_collection_at) : NaN;
+  const ha = !Number.isNaN(ta);
+  const hb = !Number.isNaN(tb);
+  if (ha !== hb) return ha ? -1 : 1;
+  return (ha && hb ? tb - ta : 0) || compareFeature(a, b);
 }
 
-// Filters with at least one matching item among `itemIds`, in display order.
-export function availableFacets(
-  itemIds: readonly string[],
-  facetsByItem: ReadonlyMap<string, ReadonlySet<ItemFacet>>,
-): ItemFacet[] {
-  const found = new Set<ItemFacet>();
-  for (const id of itemIds) {
-    for (const facet of facetsByItem.get(id) ?? []) found.add(facet);
-    if (found.size === ITEM_FACET_ORDER.length) break;
-  }
-  return ITEM_FACET_ORDER.filter((facet) => found.has(facet));
-}
-
-export function filterItemsByFacet<T extends { id: string }>(
+// The items the grid shows for a filter and display mode (a NEW array):
+//   all        — every item, in the display mode's order.
+//   newest     — every item, most recently placed in this collection first
+//                (whatever the display mode).
+//   favorites  — only the owner's Favorites, in the display mode's order.
+export function itemsForDisplay<T extends FilterableItem>(
   items: readonly T[],
-  facet: ItemFacet | null,
-  facetsByItem: ReadonlyMap<string, ReadonlySet<ItemFacet>>,
+  filter: CollectionItemFilter,
+  mode: CollectionDisplayMode,
+  viewCounts?: ReadonlyMap<string, number>,
 ): T[] {
-  if (!facet) return [...items];
-  return items.filter((item) => facetsByItem.get(item.id)?.has(facet) ?? false);
+  if (filter === 'newest') return [...items].sort(compareNewest);
+  const shown = filter === 'favorites' ? items.filter((item) => item.is_favorite === true) : items;
+  return sortItemsForDisplay(shown, mode, viewCounts);
 }

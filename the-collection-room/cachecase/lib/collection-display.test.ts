@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  availableFacets,
   COLLECTION_DISPLAY_OPTIONS,
-  facetsForItem,
-  filterItemsByFacet,
-  type FacetSource,
-  type ItemFacet,
+  COLLECTION_ITEM_FILTERS,
+  itemsForDisplay,
   sortItemsForDisplay,
 } from './collection-display.ts';
 
@@ -52,78 +49,55 @@ test('Most Viewed: highest first, unviewed = 0, ties in saved order', () => {
   assert.deepEqual(sortItemsForDisplay(items, 'most_viewed').map((i) => i.id), ['a', 'b', 'c', 'd']);
 });
 
-const src = (s: Partial<FacetSource> & { item: FacetSource['item'] }): FacetSource => s;
-const facets = (s: FacetSource) => [...facetsForItem(s)].sort();
+type Item = {
+  id: string;
+  title: string | null;
+  sort_order: number;
+  is_favorite?: boolean;
+  added_to_collection_at?: string | null;
+};
+const ids = (items: { id: string }[]) => items.map((i) => i.id);
 
-test('sports cards: graded only from the grading company field', () => {
-  assert.deepEqual(facets(src({ item: { item_type: 'sports_card', grading_company: 'PSA' } })), ['graded']);
-  assert.deepEqual(facets(src({ item: { item_type: 'sports_card', grading_company: ' ' } })), []);
-  assert.deepEqual(facets(src({ item: { item_type: 'sports_card', grading_company: null } })), []);
-});
-
-test('pokemon and trading cards: graded and exact first-edition values', () => {
+test('item filters are exactly All, Newest, Favorites', () => {
   assert.deepEqual(
-    facets(src({ item: { item_type: 'pokemon', grading_company: null }, pokemon: { edition: '1st Edition', grading_company: 'PSA' } })),
-    ['first_edition', 'graded'],
-  );
-  assert.deepEqual(
-    facets(src({ item: { item_type: 'pokemon', grading_company: null }, pokemon: { edition: 'Shadowless', grading_company: null } })),
-    [],
-  );
-  assert.deepEqual(
-    facets(src({ item: { item_type: 'trading_card', grading_company: null }, tradingCard: { edition: 'First Edition', grading_company: null } })),
-    ['first_edition'],
-  );
-  assert.deepEqual(
-    facets(src({ item: { item_type: 'trading_card', grading_company: null }, tradingCard: { edition: '1st Edition Holo variant', grading_company: null } })),
-    [],
+    COLLECTION_ITEM_FILTERS.map((f) => f.label),
+    ['All', 'Newest', 'Favorites'],
   );
 });
 
-test('comics: graded condition type, variant name, signed flag', () => {
-  assert.deepEqual(
-    facets(src({ item: { item_type: 'comic_book', grading_company: null }, comic: { condition_type: 'graded', variant_name: 'Virgin B', is_signed: true } })),
-    ['autographed', 'graded', 'variant'],
-  );
-  assert.deepEqual(
-    facets(src({ item: { item_type: 'comic_book', grading_company: null }, comic: { condition_type: 'raw', variant_name: null, is_signed: false } })),
-    [],
-  );
+test('All keeps the display mode order and never mutates the input', () => {
+  const items: Item[] = [
+    { id: 'b', title: 'Zed', sort_order: 1 },
+    { id: 'a', title: 'Alpha', sort_order: 2 },
+  ];
+  const snapshot = JSON.stringify(items);
+  assert.deepEqual(ids(itemsForDisplay(items, 'all', 'feature')), ['b', 'a']);
+  assert.deepEqual(ids(itemsForDisplay(items, 'all', 'az')), ['a', 'b']);
+  assert.equal(JSON.stringify(items), snapshot);
 });
 
-test('other: books edition/signature, toys graded/variants, other categories nothing', () => {
-  const other = (o: Partial<NonNullable<FacetSource['other']>>) =>
-    src({ item: { item_type: 'other', grading_company: null }, other: { category: null, edition: null, signature: null, graded: null, variants: null, ...o } });
-  assert.deepEqual(facets(other({ category: 'books', edition: 'First Edition', signature: 'Inscribed' })), ['autographed', 'first_edition']);
-  assert.deepEqual(facets(other({ category: 'books', edition: 'Later Edition', signature: 'Unsigned' })), []);
-  assert.deepEqual(facets(other({ category: 'toys', graded: true, variants: ['Chase'] })), ['graded', 'variant']);
-  assert.deepEqual(facets(other({ category: 'toys', graded: false, variants: [] })), []);
-  assert.deepEqual(facets(other({ category: 'watches', edition: 'First Edition', graded: true })), []);
+test('Newest: latest placement first, whatever the mode; undated last; ties in saved order', () => {
+  const items: Item[] = [
+    { id: 'old', title: 'A', sort_order: 0, added_to_collection_at: '2026-01-01T00:00:00Z' },
+    { id: 'new', title: 'B', sort_order: 3, added_to_collection_at: '2026-12-30T10:00:00Z' },
+    { id: 'undated', title: 'C', sort_order: 1, added_to_collection_at: null },
+    { id: 'tie2', title: 'D', sort_order: 5, added_to_collection_at: '2026-06-01T00:00:00Z' },
+    { id: 'tie1', title: 'E', sort_order: 4, added_to_collection_at: '2026-06-01T00:00:00Z' },
+  ];
+  for (const mode of ['feature', 'az', 'most_viewed'] as const) {
+    assert.deepEqual(ids(itemsForDisplay(items, 'newest', mode)), ['new', 'tie1', 'tie2', 'old', 'undated']);
+  }
 });
 
-test('missing detail rows (not readable) produce no filters', () => {
-  assert.deepEqual(facets(src({ item: { item_type: 'pokemon', grading_company: 'PSA' } })), []);
-  assert.deepEqual(facets(src({ item: { item_type: 'figurine', grading_company: 'PSA' } })), []);
-});
-
-test('availableFacets lists only matching filters, in display order', () => {
-  const map = new Map<string, Set<ItemFacet>>([
-    ['a', new Set<ItemFacet>(['autographed'])],
-    ['b', new Set<ItemFacet>(['graded'])],
-    ['c', new Set<ItemFacet>()],
-  ]);
-  assert.deepEqual(availableFacets(['a', 'b', 'c'], map), ['graded', 'autographed']);
-  assert.deepEqual(availableFacets(['c'], map), []);
-  assert.deepEqual(availableFacets(['x'], map), []);
-});
-
-test('filterItemsByFacet keeps the incoming order; null clears the filter', () => {
-  const map = new Map<string, Set<ItemFacet>>([
-    ['a', new Set<ItemFacet>(['graded'])],
-    ['c', new Set<ItemFacet>(['graded'])],
-  ]);
-  const items = [{ id: 'c' }, { id: 'b' }, { id: 'a' }];
-  assert.deepEqual(filterItemsByFacet(items, 'graded', map).map((i) => i.id), ['c', 'a']);
-  assert.deepEqual(filterItemsByFacet(items, null, map).map((i) => i.id), ['c', 'b', 'a']);
-  assert.deepEqual(filterItemsByFacet(items, 'variant', map), []);
+test('Favorites: only Favorites, in the display mode order; none gives an empty list', () => {
+  const items: Item[] = [
+    { id: 'c', title: 'Charlie', sort_order: 0, is_favorite: true },
+    { id: 'b', title: 'Bravo', sort_order: 1 },
+    { id: 'a', title: 'Alpha', sort_order: 2, is_favorite: true },
+  ];
+  assert.deepEqual(ids(itemsForDisplay(items, 'favorites', 'feature')), ['c', 'a']);
+  assert.deepEqual(ids(itemsForDisplay(items, 'favorites', 'az')), ['a', 'c']);
+  const views = new Map([['a', 9], ['c', 1]]);
+  assert.deepEqual(ids(itemsForDisplay(items, 'favorites', 'most_viewed', views)), ['a', 'c']);
+  assert.deepEqual(itemsForDisplay([{ id: 'x', title: null, sort_order: 0 }], 'favorites', 'feature'), []);
 });
