@@ -115,7 +115,10 @@ const P_NAME = 'PENDING_COLLECTOR_NAME';
 type FakeRow = Record<string, unknown>;
 type Lifecycle = 'ok' | 'error' | 'missing_table' | 'undefined_table' | 'no_data';
 
-function fakeClient(opts: { lifecycle?: Lifecycle; visibility?: 'ok' | 'error'; pending?: string[]; notifications?: FakeRow[] } = {}) {
+function fakeClient(opts: {
+  lifecycle?: Lifecycle; visibility?: 'ok' | 'error'; pending?: string[]; notifications?: FakeRow[];
+  extra?: Record<string, FakeRow[]>; // rows added to (or tables added beside) the defaults
+} = {}) {
   const lifecycle = opts.lifecycle ?? 'ok';
   const tables: Record<string, FakeRow[]> = {
     profiles: [{ id: U, username: 'me_user' }, { id: O, username: O_NAME }, { id: P, username: P_NAME }],
@@ -145,6 +148,7 @@ function fakeClient(opts: { lifecycle?: Lifecycle; visibility?: 'ok' | 'error'; 
         age_confirmed_minimum: 18, context: 'signup', accepted_at: '2026-01-12T00:00:00Z' },
     ],
   };
+  for (const [name, rows] of Object.entries(opts.extra ?? {})) tables[name] = [...(tables[name] ?? []), ...rows];
   const lifecycleError: Record<string, { code: string; message: string } | null> = {
     ok: null, no_data: null,
     error: { code: 'XX000', message: 'lookup failed' },
@@ -317,4 +321,135 @@ Deno.test('the README documents the policy agreements file', () => {
   const readme = README('2026-01-01T00:00:00Z');
   assertEquals(readme.includes('account/policy_acceptances.json'), true);
   assertEquals(/No date of\s+birth is collected/.test(readme), true);
+});
+
+// ── Collections and items: Player Number, Favorites, every membership ───
+// Folders: Cards (fA) › Rookies (fA1), Binder (fB), Empty (fE); another
+// collector's Vault (fX). Items and where they are placed:
+//   i1 home Cards, #23, favorite
+//   i2 home Rookies, no number, not favorite, linked into Binder
+//   i3 home Binder (older row: no player_number / is_favorite fields), linked into Cards
+//   i4 home Binder with no placement row at all
+const T = (n: number) => `2026-03-0${n}T00:00:00Z`;
+const OTHER_FOLDER = 'OTHER_VAULT_NAME';
+const collectionFixture = {
+  folders: [
+    { id: 'fA', user_id: U, name: 'Cards', parent_folder_id: null, is_public: true, sort_order: 0, created_at: T(1) },
+    { id: 'fA1', user_id: U, name: 'Rookies', parent_folder_id: 'fA', is_public: true, sort_order: 0, created_at: T(1) },
+    { id: 'fB', user_id: U, name: 'Binder', parent_folder_id: null, is_public: false, sort_order: 1, created_at: T(1) },
+    { id: 'fE', user_id: U, name: 'Empty', parent_folder_id: null, is_public: true, sort_order: 2, created_at: T(1) },
+    { id: 'fX', user_id: O, name: OTHER_FOLDER, parent_folder_id: null, is_public: true, sort_order: 0, created_at: T(1) },
+  ],
+  collection_items: [
+    { id: 'i1', user_id: U, folder_id: 'fA', title: 'One', collection_status: 'owned', item_type: 'sports_card', player_number: 23, is_favorite: true, is_public: true, created_at: T(1) },
+    { id: 'i2', user_id: U, folder_id: 'fA1', title: 'Two', collection_status: 'owned', item_type: 'sports_card', player_number: null, is_favorite: false, is_public: true, created_at: T(2) },
+    { id: 'i3', user_id: U, folder_id: 'fB', title: 'Three', collection_status: 'owned', item_type: 'comic', is_public: false, created_at: T(3) },
+    { id: 'i4', user_id: U, folder_id: 'fB', title: 'Four', collection_status: 'owned', item_type: 'comic', is_public: false, created_at: T(4) },
+    { id: 'iX', user_id: O, folder_id: 'fX', title: 'OTHER_ITEM_TITLE', player_number: 99, is_favorite: true, created_at: T(1) },
+  ],
+  collection_item_memberships: [
+    { folder_id: 'fA', item_id: 'i1', user_id: U, sort_order: 0, created_at: T(1) },
+    { folder_id: 'fA1', item_id: 'i2', user_id: U, sort_order: 0, created_at: T(2) },
+    { folder_id: 'fB', item_id: 'i2', user_id: U, sort_order: 5, created_at: T(5) },
+    { folder_id: 'fB', item_id: 'i3', user_id: U, sort_order: 1, created_at: T(3) },
+    { folder_id: 'fA', item_id: 'i3', user_id: U, sort_order: 2, created_at: T(6) },
+    // Another collector's placements, including one in this collector's folder.
+    { folder_id: 'fX', item_id: 'iX', user_id: O, sort_order: 0, created_at: T(1) },
+    { folder_id: 'fA', item_id: 'iX', user_id: O, sort_order: 9, created_at: T(7) },
+    // Defensive: a row tagged with this user but naming someone else's folder.
+    { folder_id: 'fX', item_id: 'i1', user_id: U, sort_order: 0, created_at: T(8) },
+  ],
+};
+const runCollections = async () => {
+  const { r, t } = await run({ extra: collectionFixture });
+  const items = JSON.parse(t['items/items.json']) as FakeRow[];
+  const byId = (id: string) => items.find((i) => i.id === id)!;
+  const collections = JSON.parse(t['collections/collections.json']) as FakeRow[];
+  return { r, t, items, byId, collections };
+};
+
+Deno.test('items: Player Number is exported, and missing or empty stays null', async () => {
+  const { byId } = await runCollections();
+  assertEquals(byId('i1').player_number, 23);
+  assertEquals(byId('i2').player_number, null);
+  assertEquals(byId('i3').player_number, null); // no field at all
+});
+
+Deno.test('items: Favorites are a plain true/false; missing is false and nothing else is mixed in', async () => {
+  const { byId } = await runCollections();
+  assertEquals([byId('i1').is_favorite, byId('i2').is_favorite, byId('i3').is_favorite], [true, false, false]);
+  assertEquals(byId('i-mine').is_favorite, false); // a default item, no field
+});
+
+Deno.test('items: every collection an item is in, home first, with its own order and date added', async () => {
+  const { byId } = await runCollections();
+  assertEquals(byId('i1').collections, [
+    { collection_id: 'fA', collection_path: 'Cards', is_home: true, sort_order: 0, added_at: T(1) },
+  ]);
+  assertEquals(byId('i2').collections, [
+    { collection_id: 'fA1', collection_path: 'Cards / Rookies', is_home: true, sort_order: 0, added_at: T(2) },
+    { collection_id: 'fB', collection_path: 'Binder', is_home: false, sort_order: 5, added_at: T(5) },
+  ]);
+  assertEquals(byId('i3').collections, [
+    { collection_id: 'fB', collection_path: 'Binder', is_home: true, sort_order: 1, added_at: T(3) },
+    { collection_id: 'fA', collection_path: 'Cards', is_home: false, sort_order: 2, added_at: T(6) },
+  ]);
+  // collection_id / collection_path stay the home collection.
+  assertEquals([byId('i2').collection_id, byId('i2').collection_path], ['fA1', 'Cards / Rookies']);
+});
+
+Deno.test('items: a home with no placement row is still listed, with nothing made up', async () => {
+  const { byId } = await runCollections();
+  assertEquals(byId('i4').collections, [
+    { collection_id: 'fB', collection_path: 'Binder', is_home: true, sort_order: null, added_at: null },
+  ]);
+  assertEquals(byId('i-mine').collections, []); // no home collection at all
+});
+
+Deno.test('items: a linked item appears once, not once per collection', async () => {
+  const { r, items } = await runCollections();
+  const ids = items.map((i) => i.id);
+  assertEquals(ids.filter((id) => id === 'i2').length, 1);
+  assertEquals(new Set(ids).size, ids.length);
+  assertEquals(r.counts.items, items.length);
+  assertEquals(r.counts.collection_memberships, 6); // i1 1 + i2 2 + i3 2 + i4 1
+});
+
+Deno.test('collections: item_count counts linked items, each once, directly placed only; empty is 0', async () => {
+  const { collections } = await runCollections();
+  const count = Object.fromEntries(collections.map((c) => [c.id, c.item_count]));
+  // Cards: i1 (home) + i3 (linked); i2 sits in the sub-collection Rookies.
+  assertEquals(count, { fA: 2, fA1: 1, fB: 3, fE: 0 });
+});
+
+Deno.test('collections and items: nothing of another collector appears', async () => {
+  const { t, byId, collections } = await runCollections();
+  assertEquals(collections.map((c) => c.id).sort(), ['fA', 'fA1', 'fB', 'fE']);
+  assert(!(byId('i1').collections as FakeRow[]).some((m) => m.collection_id === 'fX'));
+  const text = t['items/items.json'] + t['items/items.csv'] + t['collections/collections.json'] + t['collections/collections.csv'];
+  for (const leak of ['fX', 'iX', OTHER_FOLDER, 'OTHER_ITEM_TITLE']) assert(!text.includes(leak), `${leak} leaked`);
+});
+
+Deno.test('schema: every earlier field and CSV column is kept in place; new ones are added', async () => {
+  const { t, byId, collections } = await runCollections();
+  const earlierItemKeys = ['id', 'collection_id', 'collection_path', 'title', 'item_type', 'is_public', 'collection_status', 'year',
+    'brand', 'player', 'team', 'grade', 'grading_company', 'serial_number', 'estimated_value', 'purchase_price', 'description',
+    'category_details', 'photos', 'created_at', 'transferred_out_at'];
+  for (const k of [...earlierItemKeys, 'player_number', 'is_favorite', 'collections']) assert(k in byId('i1'), `items.json: ${k}`);
+  const earlierCollectionKeys = ['id', 'parent_id', 'path', 'name', 'is_public', 'effectively_public', 'description', 'collection_type',
+    'genre', 'collection_year', 'color', 'sort_order', 'item_count', 'cover_item_id', 'cover_file', 'created_at'];
+  assertEquals(Object.keys(collections[0]), earlierCollectionKeys);
+  const header = t['items/items.csv'].replace(/^\uFEFF/, '').split('\r\n')[0].split(',');
+  assertEquals(header.slice(0, 18), ['id', 'collection_id', 'collection_path', 'title', 'item_type', 'is_public', 'collection_status',
+    'year', 'brand', 'player', 'team', 'grade', 'grading_company', 'serial_number', 'estimated_value', 'purchase_price', 'description', 'created_at']);
+  assertEquals(header.slice(-4), ['photo_files', 'player_number', 'is_favorite', 'collection_ids']);
+  const row = t['items/items.csv'].split('\r\n').find((l) => l.startsWith('i2,'))!.split(',');
+  assertEquals(row.slice(-3), ['', 'false', 'fA1; fB']);
+});
+
+Deno.test('the README documents memberships, Player Number and Favorites', () => {
+  const readme = README('2026-01-01T00:00:00Z');
+  for (const s of ['"collections"', '"is_home"', '"added_at"', '"collection_ids"', '"player_number"', '"is_favorite"', '"item_count"']) {
+    assert(readme.includes(s), s);
+  }
 });

@@ -520,8 +520,54 @@ export async function collectData(
     list.push(img);
     imagesByItem.set(img.item_id as string, list);
   }
-  const itemCounts = new Map<string, number>();
-  for (const i of items) itemCounts.set(i.folder_id as string, (itemCounts.get(i.folder_id as string) ?? 0) + 1);
+  // Every collection each item is placed in (collection_item_memberships):
+  // its home (collection_items.folder_id) and any collection it is linked
+  // into, each with that collection's own saved order and the date it was
+  // added. Only this collector's rows, and only placements in their own
+  // collections (the table's keys already require the same owner).
+  const itemById = new Map(items.map((i) => [i.id as string, i]));
+  const membershipRows = await fetchAll((f, t) => client.from('collection_item_memberships')
+    .select('folder_id, item_id, sort_order, created_at').eq('user_id', userId).order('folder_id').order('sort_order').order('item_id').range(f, t));
+  const membershipsByItem = new Map<string, Row[]>();
+  for (const m of membershipRows) {
+    if (!itemById.has(m.item_id as string) || !folderById.has(m.folder_id as string)) continue;
+    const list = membershipsByItem.get(m.item_id as string) ?? [];
+    list.push(m);
+    membershipsByItem.set(m.item_id as string, list);
+  }
+  const collectionsOf = (i: Row) => {
+    const home = i.folder_id as string | null;
+    const rows = membershipsByItem.get(i.id as string) ?? [];
+    const placed = rows.map((m) => ({
+      collection_id: m.folder_id as string,
+      collection_path: pathOf(m.folder_id as string).path,
+      is_home: m.folder_id === home,
+      sort_order: (m.sort_order as number | null) ?? null,
+      added_at: (m.created_at as string | null) ?? null,
+    }));
+    // An item always lists its home, even if its placement row is missing;
+    // nothing about it is filled in.
+    if (home && folderById.has(home) && !placed.some((m) => m.is_home)) {
+      placed.push({ collection_id: home, collection_path: pathOf(home).path, is_home: true, sort_order: null, added_at: null });
+    }
+    // Home first, then by date added (undated last), then by id.
+    return placed.sort((a, b) =>
+      Number(b.is_home) - Number(a.is_home) ||
+      (a.added_at ?? '\uffff').localeCompare(b.added_at ?? '\uffff') ||
+      a.collection_id.localeCompare(b.collection_id));
+  };
+  const itemCollections = new Map(items.map((i) => [i.id as string, collectionsOf(i)]));
+  // A collection's item_count: distinct items placed directly in it, home or
+  // linked (items in its sub-collections are counted there, as before).
+  const itemsIn = new Map<string, Set<string>>();
+  for (const [itemId, placed] of itemCollections) {
+    for (const m of placed) {
+      const set = itemsIn.get(m.collection_id) ?? new Set<string>();
+      set.add(itemId);
+      itemsIn.set(m.collection_id, set);
+    }
+  }
+  const membershipCount = [...itemCollections.values()].reduce((n, placed) => n + placed.length, 0);
 
   const collectionsJson = folders.map((f) => {
     const { path, effectivelyPublic } = pathOf(f.id as string);
@@ -538,7 +584,7 @@ export async function collectData(
       collection_year: f.collection_year ?? null,
       color: f.color ?? null,
       sort_order: f.sort_order ?? null,
-      item_count: itemCounts.get(f.id as string) ?? 0,
+      item_count: itemsIn.get(f.id as string)?.size ?? 0,
       cover_item_id: f.cover_item_id ?? null,
       cover_file: media('item-images', f.cover_storage_path),
       created_at: f.created_at,
@@ -565,9 +611,13 @@ export async function collectData(
       grade: i.grade ?? null,
       grading_company: i.grading_company ?? null,
       serial_number: i.serial_number ?? null,
+      player_number: (i.player_number as number | null | undefined) ?? null,
       estimated_value: i.estimated_value ?? null,
       purchase_price: privateDetails?.purchase_price ?? null,
       description: i.description ?? null,
+      is_favorite: i.is_favorite === true,
+      // Every collection the item is in; collection_id above is its home.
+      collections: itemCollections.get(i.id as string) ?? [],
       category_details: categoryDetails,
       photos: (imagesByItem.get(i.id as string) ?? []).map((img) => ({
         file: media('item-images', img.storage_path),
@@ -590,9 +640,15 @@ export async function collectData(
   }
   const itemCsvBase = ['id', 'collection_id', 'collection_path', 'title', 'item_type', 'is_public', 'collection_status', 'year', 'brand',
     'player', 'team', 'grade', 'grading_company', 'serial_number', 'estimated_value', 'purchase_price', 'description', 'created_at'];
+  // Added later; kept after every earlier column so existing positions hold.
+  const itemCsvAdded = ['player_number', 'is_favorite', 'collection_ids'];
   const itemCsvDetail = [...detailColumns].sort();
   const itemCsvRows = itemsJson.map((it) => {
-    const row: Row = { ...it, photo_files: it.photos.map((p) => p.file).filter(Boolean).join('; ') };
+    const row: Row = {
+      ...it,
+      collection_ids: it.collections.map((m) => m.collection_id).join('; '),
+      photo_files: it.photos.map((p) => p.file).filter(Boolean).join('; '),
+    };
     for (const [table, d] of Object.entries(it.category_details)) {
       for (const [k, v] of Object.entries(d as Row)) row[`${DETAIL_TABLES[table]}.${k}`] = v;
     }
@@ -785,7 +841,7 @@ export async function collectData(
         'collection_year', 'color', 'sort_order', 'item_count', 'cover_item_id', 'cover_file', 'created_at'], collectionsJson as Row[]),
     },
     { name: 'items/items.json', bytes: json(itemsJson) },
-    { name: 'items/items.csv', bytes: csv([...itemCsvBase, ...itemCsvDetail, 'photo_files'], itemCsvRows) },
+    { name: 'items/items.csv', bytes: csv([...itemCsvBase, ...itemCsvDetail, 'photo_files', ...itemCsvAdded], itemCsvRows) },
     { name: 'grails/grails.json', bytes: json(grailsJson) },
     { name: 'posts/posts.json', bytes: json(postsJson) },
     { name: 'comments/comments.json', bytes: json(commentsJson) },
@@ -804,6 +860,7 @@ export async function collectData(
     counts: {
       collections: folders.length,
       items: items.length,
+      collection_memberships: membershipCount,
       item_photos: images.length,
       grails: grails.length,
       posts: posts.length,
@@ -870,8 +927,15 @@ account/policy_acceptances.json  Your agreements to CacheCase's policies: when, 
                              accepting updated policies, the Terms of Service, Privacy Policy and Community
                              Guidelines versions you agreed to, and the minimum age you confirmed (18). No date of
                              birth is collected
-collections/collections.*    Your collections (JSON and CSV). "path" shows nesting; parent_id links to the parent
-items/items.*                Your items with all category details and photo file names (JSON and CSV)
+collections/collections.*    Your collections (JSON and CSV). "path" shows nesting; parent_id links to the parent.
+                             "item_count" counts the items placed directly in the collection, including items
+                             linked in from another collection (each item once)
+items/items.*                Your items with all category details and photo file names (JSON and CSV).
+                             "collection_id" / "collection_path" are the item's home collection. "collections"
+                             lists every collection the item is in (its home and any it is linked into), each
+                             with "is_home", that collection's saved order ("sort_order") and when it was added
+                             ("added_at"); items.csv lists their IDs in "collection_ids". "player_number" is the
+                             optional sports-card number (null when not set); "is_favorite" is your Favorite mark
 grails/grails.json           Your Top 9 Grails by position
 posts/posts.json             Your posts with their text, photos, the items and collections attached to them and
                              their saved snapshots (titles, images). Reposted or quoted posts by other
