@@ -1,8 +1,6 @@
-import type { RecentProfile } from '@/lib/recent-profiles';
 import { supabase } from '@/lib/supabase';
 
-// The app's one collector search — Find User (long-press the Feed logo) and
-// Home → Search both use it.
+// The app's one collector search, used by Home → Search.
 //
 // Public profile fields only, through the same world-readable profiles
 // table (profiles_select_public) the rest of the app reads; RLS already
@@ -23,7 +21,15 @@ export type CollectorProfileRow = {
 
 export const COLLECTOR_PROFILE_COLUMNS = 'id, username, display_name, hero_display_name, avatar_url';
 
-export function toRecentProfile(row: CollectorProfileRow): RecentProfile {
+// A search result: public fields only, with the display name resolved.
+export type CollectorProfile = {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+};
+
+export function toCollectorProfile(row: CollectorProfileRow): CollectorProfile {
   return {
     id: row.id,
     username: row.username,
@@ -52,7 +58,7 @@ export async function searchCollectorProfiles(
   excludeId: string | undefined,
   limit = 10,
   signal?: AbortSignal,
-): Promise<RecentProfile[]> {
+): Promise<CollectorProfile[]> {
   const pattern = likePattern(term);
   // A little extra per query so leaving out blocked collectors rarely
   // leaves the list short.
@@ -81,5 +87,5 @@ export async function searchCollectorProfiles(
       return aPrefix - bPrefix || a.username.localeCompare(b.username);
     })
     .slice(0, limit)
-    .map(toRecentProfile);
+    .map(toCollectorProfile);
 }

@@ -108,7 +108,6 @@ import { prepareImageForUpload } from '@/lib/upload-images';
 import { clearPreviousShareImages } from '@/lib/share/share-image';
 import { shareElsewhere } from '@/lib/share/share-target';
 import { supabase } from '@/lib/supabase';
-import { recordRecentProfile } from '@/lib/recent-profiles';
 import { BLOCK_COPY, blockCollector, getBlockStatus, subscribeBlockChanges, unblockCollector } from '@/lib/user-blocks';
 import { peekVisitedProfile, rememberVisitedProfile } from '@/lib/visited-profile-cache';
 import { type SavedFolderOrder, withSavedFolderOrder } from '@/lib/folder-order';
@@ -833,21 +832,6 @@ export function ProfileV2Screen({ userId }: Props) {
     profilePosts,
     postsStatus,
   ]);
-
-  // Find User's "Recent" list (lib/recent-profiles.ts): someone else's
-  // profile counts as visited once it has actually loaded — with its
-  // current username/display name and public avatar — for the signed-in
-  // viewer only.
-  const recentDisplayName = profile ? profile.hero_display_name || profile.display_name || null : null;
-  useEffect(() => {
-    if (isOwnProfile || !currentUserId || !profile || profile.id !== userId) return;
-    void recordRecentProfile(currentUserId, {
-      id: profile.id,
-      username: profile.username,
-      displayName: recentDisplayName,
-      avatarUrl: profile.avatar_url ?? null,
-    });
-  }, [isOwnProfile, currentUserId, userId, profile, recentDisplayName]);
 
   // Visitor counterpart of the effect above: remembers the last fully
   // settled view of someone else's profile in memory only (see

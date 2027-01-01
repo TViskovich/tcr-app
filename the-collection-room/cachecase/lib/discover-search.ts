@@ -4,7 +4,7 @@ import {
   type CollectorProfileRow,
   fetchBlockedIds,
   searchCollectorProfiles,
-  toRecentProfile,
+  toCollectorProfile,
 } from '@/lib/collector-search';
 import {
   advanceExploreCursor,
@@ -139,9 +139,9 @@ export async function searchCollections(term: string, viewerId: string, limit: n
   return toDiscoverCollections(data);
 }
 
-// Collectors through the app's one collector search (lib/collector-search.ts,
-// shared with Find User), plus whether the viewer already follows each (one
-// batched query, so a row's Follow button is right on its first render).
+// Collectors through the app's one collector search (lib/collector-search.ts),
+// plus whether the viewer already follows each (one batched query, so a row's
+// Follow button is right on its first render).
 // `term` here is the raw trimmed text: that search escapes it itself, so
 // usernames with "_" match.
 export async function searchCollectors(term: string, viewerId: string, limit: number, signal?: AbortSignal) {
@@ -188,7 +188,7 @@ export async function revalidateRecentSearches(
           if (error) throw new Error(error.message);
           return ((data ?? []) as CollectorProfileRow[])
             .filter((row) => row.id !== viewerId && !blocked.has(row.id))
-            .map((row): RecentSearch => ({ kind: 'collector', ...toRecentProfile(row) }));
+            .map((row): RecentSearch => ({ kind: 'collector', ...toCollectorProfile(row) }));
         })
       : [],
     itemIds.length

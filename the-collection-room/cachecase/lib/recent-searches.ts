@@ -4,8 +4,7 @@ import { createAccountRecents } from '@/lib/account-recents';
 
 // Search's "Recent" list (Home → Search, focused, empty field): collectors,
 // items and collections the signed-in account opened from Search results.
-// Same per-account device storage as Find User's recents
-// (lib/account-recents.ts): never synced, never sent to analytics, cleared
+// Per-account device storage (lib/account-recents.ts): never synced, never sent to analytics, cleared
 // from memory on account change (lib/auth.tsx).
 //
 // Entries hold display data only — ids, names and the image references the

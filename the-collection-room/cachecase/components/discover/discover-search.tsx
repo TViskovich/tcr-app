@@ -68,7 +68,7 @@ import { TAB_BAR_HEIGHT } from '@/lib/tab-visibility-context';
 // Cancel button, the account's recent searches while the field is empty
 // (lib/recent-searches.ts), and live results under All | Collectors | Items
 // | Collections as the viewer types. Collectors come from the app's one
-// collector search (lib/collector-search.ts, shared with Find User). Cancel
+// collector search (lib/collector-search.ts). Cancel
 // returns to the landing page, which stays mounted underneath (scroll
 // position and loaded pages kept). All data comes through
 // lib/discover-search.ts, i.e. the viewer's own RLS (privacy, moderation,

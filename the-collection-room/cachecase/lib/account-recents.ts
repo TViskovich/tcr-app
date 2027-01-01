@@ -1,6 +1,5 @@
-// Per-account "recents" list kept on the device — the storage behind Find
-// User's recent collectors (lib/recent-profiles.ts) and Search's recent
-// searches (lib/recent-searches.ts).
+// Per-account "recents" list kept on the device — the storage behind
+// Search's recent searches (lib/recent-searches.ts).
 //
 // One storage key per signed-in account, so one account never reads
 // another's list. Most recent first, deduplicated by keyOf, capped at max.

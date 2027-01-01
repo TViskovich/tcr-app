@@ -16,7 +16,6 @@ import {
 import { purgeOwnProfileCache, readOwnProfileCache } from './own-profile-cache';
 import { supabase } from './supabase';
 import { clearInboxSnapshot } from './dm-inbox';
-import { clearRecentProfilesMemory } from './recent-profiles';
 import { recentSearches } from './recent-searches';
 import { clearVisitedProfiles } from './visited-profile-cache';
 
@@ -148,10 +147,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (previousIdentity !== 'anon') purgeOwnProfileCache(previousIdentity).catch(() => {});
       // Other users' profiles as the previous identity saw them (memory only).
       clearVisitedProfiles();
-      // Find User's recent collectors — in-memory mirror only; each
-      // account's persisted list stays keyed to that account.
-      clearRecentProfilesMemory();
-      // Search's recent searches — same: memory only, lists stay per account.
+      // Search's recent searches — in-memory mirror only; each account's
+      // persisted list stays keyed to that account.
       recentSearches.clearMemory();
       // Messages tab warm-up snapshot (memory only, keyed by user id).
       clearInboxSnapshot();

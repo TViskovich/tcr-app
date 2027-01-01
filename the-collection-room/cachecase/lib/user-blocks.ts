@@ -2,7 +2,6 @@ import { ACCOUNT_INACTIVE_MESSAGE, ACCOUNT_UNAVAILABLE_MESSAGE } from '@/lib/acc
 import { clearInboxSnapshot } from '@/lib/dm-inbox';
 import { invalidateOwnProfileCache } from '@/lib/own-profile-cache';
 import { invalidateSignedImages } from '@/lib/persisted-signed-url-cache';
-import { removeRecentProfile } from '@/lib/recent-profiles';
 import { recentSearches, recentSearchKey } from '@/lib/recent-searches';
 import { supabase } from '@/lib/supabase';
 import { forgetVisitedProfile } from '@/lib/visited-profile-cache';
@@ -93,7 +92,6 @@ function afterBlockChange(viewerId: string, userId: string, blocked: boolean) {
   forgetVisitedProfile(viewerId, userId);
   invalidateOwnProfileCache(viewerId); // follow counts change when a block removes follows
   clearInboxSnapshot();
-  if (blocked) removeRecentProfile(viewerId, userId).catch(() => {});
   // Their items and collections in Search's recents are dropped by the
   // access re-check the next time the list is shown.
   if (blocked) recentSearches.remove(viewerId, recentSearchKey({ kind: 'collector', id: userId })).catch(() => {});
